@@ -1,0 +1,4 @@
+oem7_msg_handlers:
+  # RM3 uses ByNav only as an IMU source. No GNSS position, velocity,
+  # heading or GNSS odometry handler is loaded into the navigation chain.
+  - INSHandler

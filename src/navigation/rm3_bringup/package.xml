@@ -1,0 +1,23 @@
+<?xml version="1.0"?>
+<package format="3">
+  <name>rm3_bringup</name>
+  <version>1.0.0</version>
+  <description>ROS 2 Humble bringup and preserved configuration for the RM3 / Ranger Mini 3.</description>
+  <maintainer email="orin@example.com">orin</maintainer>
+  <license>MIT</license>
+  <buildtool_depend>ament_cmake</buildtool_depend>
+  <exec_depend>rclcpp</exec_depend>
+  <exec_depend>sensor_msgs</exec_depend>
+  <exec_depend>tf2_ros</exec_depend>
+  <exec_depend>launch</exec_depend>
+  <exec_depend>launch_ros</exec_depend>
+  <exec_depend>nav2_bringup</exec_depend>
+  <exec_depend>nav2_mppi_controller</exec_depend>
+  <exec_depend>hdl_localization_ros2</exec_depend>
+  <exec_depend>bynav_ros_driver</exec_depend>
+  <exec_depend>ranger_bringup</exec_depend>
+  <exec_depend>rslidar_sdk</exec_depend>
+  <export>
+    <build_type>ament_cmake</build_type>
+  </export>
+</package>

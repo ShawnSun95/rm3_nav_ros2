@@ -1,0 +1,7 @@
+/**:
+  ros__parameters:
+    oem7_if: Oem7ReceiverPort
+    oem7_tty_name: /dev/ttyUSB0
+    oem7_tty_baud: 460800
+    oem7_receiver_log_file: ""
+    oem7_receiver_log_max_size: 100

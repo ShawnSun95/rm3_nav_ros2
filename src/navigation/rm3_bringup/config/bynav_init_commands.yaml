@@ -1,0 +1,8 @@
+receiver_init_commands:
+  - "UNLOGALL THISPORT"
+  # INSCONFIG supplies the IMU type/rate needed to scale RAWIMUSX.
+  - "LOG INSCONFIGB ONCE"
+  - "LOG INSCONFIGB ONTIME 300"
+  # This ByNav firmware rejects CORRIMUSB; the navigation chain consumes
+  # RAWIMUSX through /bynav/imu/data_raw instead.
+  - "LOG RAWIMUSXB ONNEW"

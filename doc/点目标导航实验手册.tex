@@ -1,0 +1,498 @@
+\documentclass[UTF8,a4paper,12pt]{ctexart}
+
+\usepackage{geometry}
+\usepackage{graphicx}
+\usepackage{float}
+\usepackage{booktabs}
+\usepackage{array}
+\usepackage{xcolor}
+\usepackage{listings}
+\usepackage{hyperref}
+\usepackage{enumitem}
+\usepackage{caption}
+
+\geometry{left=2.6cm,right=2.6cm,top=2.5cm,bottom=2.5cm}
+\hypersetup{colorlinks=true,linkcolor=blue,urlcolor=blue}
+
+\lstdefinestyle{rosbash}{
+  basicstyle=\ttfamily\small,
+  breaklines=true,
+  frame=single,
+  columns=fullflexible,
+  backgroundcolor=\color{gray!6},
+  keywordstyle=\color{blue!70!black}
+}
+
+\setlist[itemize]{leftmargin=2em}
+\setlist[enumerate]{leftmargin=2em}
+\renewcommand{\arraystretch}{1.25}
+\emergencystretch=2em
+
+\title{\bfseries RM3 / AgileX Ranger Mini 3\\点目标导航实验手册}
+\author{导航工程实验课程}
+\date{\today}
+
+\begin{document}
+
+\maketitle
+
+\begin{abstract}
+本文档用于指导学生或实验人员完成 RM3 / AgileX Ranger Mini 3 小车在 ROS 2 Humble
+环境下的建图、地图转换、定位初始化与点目标自主导航实验。实验内容覆盖当前工程的
+colcon 工作空间组织、RoboSense 激光雷达、Bynav/NovAtel IMU、Ranger CAN 底盘驱动、
+FAST-LIO 建图、PCD 到二维栅格地图转换、NDT\_OMP 点云定位、Nav2 点目标导航，以及
+RViz2 中初始位姿修正和目标下发的操作流程。
+\end{abstract}
+
+\tableofcontents
+\newpage
+
+\section{实验目的}
+
+本实验用于完成 RM3 / Ranger Mini 3 轮式机器人在自建地图中的点目标自主导航。系统通过
+激光雷达和 IMU 提供感知与运动信息，使用 FAST-LIO 完成三维点云建图，使用
+hdl\_localization\_ros2 与 NDT\_OMP 在预先构建的 PCD 地图中进行实时定位，并通过
+Nav2 生成路径和速度控制指令。
+
+实验完成后，学生应能够：
+\begin{enumerate}
+  \item 说明本工程中单一 colcon 工作空间及各源码目录的分工。
+  \item 启动 CAN、雷达、IMU、FAST-LIO 并完成实验区域建图。
+  \item 将三维 PCD 点云地图转换为 Nav2 使用的二维栅格地图。
+  \item 启动完整导航系统，在 RViz2 中修正初始位姿并下发点目标。
+  \item 理解 PCD 地图、二维栅格地图、TF、NDT 定位和 Nav2 规划控制之间的关系。
+\end{enumerate}
+
+\section{系统组成与原理}
+
+\subsection{硬件组成}
+
+\begin{itemize}
+  \item 机器人底盘：RM3 / AgileX Ranger Mini 3
+  \item 激光雷达：RoboSense RS-Helios-16P
+  \item IMU：Bynav/NovAtel OEM7 兼容设备
+  \item 底盘通信：CAN 总线，默认外接 CAN 口为 \texttt{can1}
+  \item 运行平台：Ubuntu 22.04 + ROS 2 Humble
+\end{itemize}
+
+\subsection{软件组成}
+
+\begin{itemize}
+  \item 建图算法：FAST-LIO
+  \item 激光定位：hdl\_localization\_ros2
+  \item 点云配准：NDT\_OMP
+  \item 二维地图服务：nav2\_map\_server
+  \item 导航框架：Nav2
+  \item 全局规划器：nav2\_navfn\_planner/NavfnPlanner
+  \item 局部控制器：nav2\_mppi\_controller::MPPIController
+  \item 可视化工具：RViz2
+\end{itemize}
+
+\subsection{ROS 2 工作空间组织}
+
+本工程是一个单一 colcon 工作空间，各模块统一放在 \texttt{src/} 下并一起编译。
+
+\begin{table}[H]
+  \centering
+  \caption{工程目录分工}
+  \begin{tabular}{>{\ttfamily}p{4.2cm}p{9cm}}
+    \toprule
+    目录 & 主要功能 \\
+    \midrule
+    src/base\_driver/ & AgileX/Weston UGV SDK、CAN 通信和 Ranger ROS 2 底盘驱动 \\
+    src/bynav\_ros2\_driver/ & Bynav/NovAtel OEM7 驱动及消息定义 \\
+    src/lidar\_driver/ & RoboSense 雷达驱动和 RS 点云到 Velodyne 风格点云的转换 \\
+    src/slam/ & FAST-LIO 建图、Livox 兼容消息、PCD 到栅格地图转换工具 \\
+    src/navigation/ & hdl\_localization\_ros2、NDT\_OMP、Nav2 参数和 RM3 bringup \\
+    maps/ & 默认 \texttt{map.pcd}、\texttt{map.pgm}、\texttt{map.yaml} 地图文件 \\
+    scripts/ & CAN、建图、传感器和导航启动脚本 \\
+    \bottomrule
+  \end{tabular}
+\end{table}
+
+首次编译或修改源码后，在工程根目录执行：
+
+\begin{lstlisting}[style=rosbash,language=bash]
+source /opt/ros/humble/setup.bash
+./build.sh
+\end{lstlisting}
+
+编译完成后，每个新终端都需要加载 ROS 2 和当前工作空间环境：
+
+\begin{lstlisting}[style=rosbash,language=bash]
+source /opt/ros/humble/setup.bash
+source ~/rm3_nav_ros2/install/setup.bash
+\end{lstlisting}
+
+\subsection{地图文件}
+
+导航时同时需要三维点云地图和二维栅格地图。
+
+\begin{table}[H]
+  \centering
+  \caption{地图文件及用途}
+  \begin{tabular}{>{\ttfamily}p{3cm}p{10cm}}
+    \toprule
+    文件 & 用途 \\
+    \midrule
+    map.pcd & 三维点云地图，供 NDT\_OMP 与实时雷达点云配准定位 \\
+    map.pgm & 二维占据栅格地图，供 Nav2 全局代价地图和路径规划使用 \\
+    map.yaml & 二维地图元数据，包含分辨率、原点、阈值和图像文件路径 \\
+    \bottomrule
+  \end{tabular}
+\end{table}
+
+三者必须来自同一次建图结果，并位于同一坐标系下。如果 \texttt{map.pcd} 和
+\texttt{map.pgm} 不一致，可能出现三维点云定位看似正确，但二维导航路径明显偏移或
+无法规划的问题。
+
+\section{实验流程}
+
+\subsection{实验准备}
+
+\begin{enumerate}
+  \item 确认急停按钮可用，机器人周围没有人员、台阶、玻璃门或其他危险障碍物。
+  \item 确认遥控器连接正常，并能在人工遥控和自主导航之间切换。
+  \item 确认激光雷达、IMU、底盘电源和 CAN 通信正常。
+  \item 确认实验区域适合建图和导航，地面平整，环境结构特征明显。
+  \item 安排人员在旁观察，建图和导航过程中一旦出现异常应立即急停。
+\end{enumerate}
+
+\subsection{第一步：建立 CAN 通信}
+
+当前工程默认使用 \texttt{can1}，因为 Jetson 板载 mttcan 常占用 \texttt{can0}，
+外接 gs\_usb CAN 适配器通常为 \texttt{can1}。在工程根目录执行：
+
+\begin{lstlisting}[style=rosbash,language=bash]
+cd ~/rm3_nav_ros2
+./scripts/setup_can.sh can1
+\end{lstlisting}
+
+如果现场设备使用 \texttt{can0}，可改为：
+
+\begin{lstlisting}[style=rosbash,language=bash]
+./scripts/setup_can.sh can0
+\end{lstlisting}
+
+\subsection{第二步：建图}
+
+\subsubsection{启动建图程序}
+
+在工程根目录执行：
+
+\begin{lstlisting}[style=rosbash,language=bash]
+./scripts/start_mapping.sh
+\end{lstlisting}
+
+该脚本会使用多个 gnome-terminal 标签页启动：
+\begin{itemize}
+  \item \texttt{start\_lidar.sh}：RoboSense 雷达，发布 \texttt{/rslidar\_points} 并转换为 \texttt{/velodyne\_points}
+  \item \texttt{start\_bynav.sh}：Bynav/NovAtel 驱动和 IMU 校正，发布 \texttt{/imu/data}
+  \item \texttt{start\_slam.sh}：FAST-LIO 建图，并通过 \texttt{/map\_save} 保存 PCD 地图
+\end{itemize}
+
+\subsubsection{遥控机器人完成扫描}
+
+\begin{enumerate}
+  \item 将机器人切换到可遥控建图状态。
+  \item 低速遥控机器人覆盖实验区域，尽量闭环扫描，避免快速旋转和剧烈加减速。
+  \item 观察 FAST-LIO 轨迹和点云是否与实际行进路线一致。
+  \item 建图完成后，在相关终端中按 \texttt{Ctrl+C} 停止节点，确认 \texttt{maps/map.pcd} 已生成或更新。
+\end{enumerate}
+
+如需指定 PCD 保存文件名，可使用：
+
+\begin{lstlisting}[style=rosbash,language=bash]
+MAP_NAME=test_area.pcd ./scripts/start_slam.sh
+\end{lstlisting}
+
+\subsection{第三步：生成并修正二维地图}
+
+\subsubsection{生成二维栅格地图}
+
+将 FAST-LIO 生成的 \texttt{map.pcd} 转换为 Nav2 可用的二维栅格地图：
+
+\begin{lstlisting}[style=rosbash,language=bash]
+PCD_FILE=$(pwd)/maps/map.pcd MAP_OUTPUT=$(pwd)/maps/map ./scripts/pcd2grid.sh
+\end{lstlisting}
+
+转换完成后，应生成或更新：
+\begin{itemize}
+  \item \texttt{maps/map.pgm}
+  \item \texttt{maps/map.yaml}
+\end{itemize}
+
+\subsubsection{人工修正二维地图}
+
+如果二维地图中存在孤立噪点、错误障碍物或不应存在的封闭区域，可使用 GIMP 等工具
+打开 \texttt{maps/map.pgm} 进行手动修正：
+\begin{enumerate}
+  \item 打开 \texttt{maps/map.pgm}。
+  \item 放大地图，找到错误点云或孤立障碍区域。
+  \item 使用画笔或橡皮工具修正栅格。
+  \item 使用原文件名导出，覆盖 \texttt{map.pgm}，不要修改 \texttt{map.yaml} 中的图像文件名。
+\end{enumerate}
+
+\subsection{第四步：启动点目标导航}
+
+\subsubsection{启动完整系统}
+
+在工程根目录执行：
+
+\begin{lstlisting}[style=rosbash,language=bash]
+./scripts/start_navigation.sh
+\end{lstlisting}
+
+该脚本会启动：
+\begin{itemize}
+  \item \texttt{start\_base.sh}：Ranger 底盘驱动，订阅 \texttt{/cmd\_vel}，发布诊断用 \texttt{/wheel/odom}
+  \item \texttt{start\_lidar.sh}：激光雷达和点云格式转换
+  \item \texttt{start\_bynav.sh}：IMU 驱动和校正
+  \item \texttt{start\_nav.sh}：NDT 定位、Nav2 地图服务、导航栈和 RViz2
+\end{itemize}
+
+也可以直接通过 ROS 2 launch 启动完整系统：
+
+\begin{lstlisting}[style=rosbash,language=bash]
+ros2 launch rm3_bringup all.launch.py \
+  can_port:=can1 \
+  bynav_port:=/dev/ttyUSB0 \
+  bynav_baud:=460800 \
+  map:=$(pwd)/maps/map.yaml \
+  globalmap_pcd:=$(pwd)/maps/map.pcd \
+  rviz:=true
+\end{lstlisting}
+
+\subsubsection{修正初始位姿}
+
+系统刚启动时，NDT 定位可能尚未收敛，二维栅格地图和实时点云可能存在明显偏移。此时
+需要在 RViz2 中给定初始位姿：
+
+\begin{enumerate}
+  \item 点击 RViz2 工具栏中的 \textbf{2D Pose Estimate}。
+  \item 在二维地图中点击机器人真实起始位置。
+  \item 按住鼠标并拖动，指定机器人当前朝向。
+  \item 松开鼠标后等待 NDT 定位更新。
+\end{enumerate}
+
+当实时点云、全局点云地图和二维栅格地图基本重合时，说明初始定位修正成功。若持续
+偏移，应检查 \texttt{map.pcd}、\texttt{map.pgm} 和 \texttt{map.yaml} 是否来自同一次
+建图结果，并确认 TF 没有重复发布。
+
+\subsubsection{下发目标位姿}
+
+\begin{enumerate}
+  \item 点击 RViz2 工具栏中的 \textbf{Nav2 Goal}。
+  \item 在二维地图中点击目标位置。
+  \item 按住鼠标并拖动，指定机器人到达目标后的朝向。
+  \item 松开鼠标后，目标会发送给 Nav2，系统开始规划并输出 \texttt{/cmd\_vel}。
+\end{enumerate}
+
+\noindent\textbf{安全注意：}首次实验应发送短距离、低速度目标，并保持急停可用。如果
+出现避障失败、路径异常、定位跳变或碰撞风险，应立即切回人工控制或按下急停，不要在
+异常状态下继续执行自主导航。
+
+\subsection{实验结束}
+
+\begin{enumerate}
+  \item 确认机器人已经停止运动。
+  \item 关闭导航相关终端。
+  \item 关闭底盘、激光雷达和 IMU 相关终端。
+  \item 最后关闭机器人和传感器电源。
+\end{enumerate}
+
+紧急情况下，优先按下急停按钮，不要等待软件正常退出。
+
+\section{导航实现、TF 与数据流}
+
+\subsection{启动调用链}
+
+当前完整导航的主要调用链为：
+
+\begin{lstlisting}[style=rosbash]
+scripts/start_navigation.sh
++-- scripts/start_base.sh
++-- scripts/start_lidar.sh
++-- scripts/start_bynav.sh
++-- scripts/start_nav.sh
+    +-- ros2 launch rm3_bringup navigation.launch.py
+        +-- hdl_localization_ros2
+        +-- nav2_map_server
+        +-- Nav2 planner/controller/behavior/bt_navigator
+        +-- waypoint_follower
+        +-- velocity_smoother
+        +-- RViz2
+\end{lstlisting}
+
+完整 launch 入口为：
+
+\begin{lstlisting}[style=rosbash]
+ros2 launch rm3_bringup all.launch.py
+\end{lstlisting}
+
+其中 hdl\_localization\_ros2 负责把实时激光点云与 \texttt{map.pcd} 配准，输出机器人在
+地图坐标系中的位姿；Nav2 负责接收目标、维护二维代价地图、调用全局规划器和局部控制
+器，并最终输出速度指令。
+
+\subsection{TF 坐标关系}
+
+当前 ROS 2 导航链路使用定位驱动的 TF 树：
+
+\begin{lstlisting}[style=rosbash]
+map -> base_link -> velodyne
+              +-- imu_link
+\end{lstlisting}
+
+\begin{itemize}
+  \item \texttt{map -> base\_link}：由 hdl\_localization\_ros2 根据 NDT 匹配结果发布。
+  \item \texttt{base\_link -> velodyne}：由 \texttt{rm3\_bringup/launch/navigation.launch.py} 静态发布。
+  \item \texttt{base\_link -> imu\_link}：由 \texttt{rm3\_bringup/launch/navigation.launch.py} 静态发布。
+  \item \texttt{/wheel/odom}：由底盘驱动发布，仅作诊断，不作为当前导航主定位源。
+\end{itemize}
+
+本工程不同于 ROS 1 项目的 \texttt{map -> odom -> base\_link} 架构。除非明确改变定位
+方案，不应再添加另一个发布同一变换的节点。
+
+现场标定时还应核对 \texttt{navigation.launch.py} 中静态 TF 的雷达安装外参，与
+\texttt{src/navigation/hdl\_localization\_ros2/config/rm3.yaml} 中
+\texttt{lidar\_to\_base\_translation} 和 \texttt{lidar\_to\_base\_rpy} 是否一致。二者不一致时，
+RViz2 显示、NDT 匹配输入和实际机器人模型可能出现系统性偏差。
+
+\subsection{定位数据流}
+
+\begin{lstlisting}[style=rosbash]
+RoboSense LiDAR
+    -> /rslidar_points
+    -> rs_to_velodyne
+    -> /velodyne_points
+    -> hdl_localization_ros2
+
+maps/map.pcd
+    -> hdl_localization_ros2 global map target
+
+Bynav/NovAtel
+    -> /bynav/imu/data_raw
+    -> imu_corrector
+    -> /imu/data
+    -> hdl_localization_ros2
+
+hdl_localization_ros2
+    -> /odom
+    -> /aligned_points
+    -> /hdl_status
+    -> /tf: map -> base_link
+\end{lstlisting}
+
+\subsection{导航数据流}
+
+\begin{lstlisting}[style=rosbash]
+maps/map.pgm + maps/map.yaml
+    -> nav2_map_server
+    -> Nav2 global costmap
+
+/goal_pose or RViz2 Nav2 Goal
+    -> bt_navigator
+    -> planner_server / NavfnPlanner
+    -> controller_server / MPPIController
+    -> velocity_smoother
+    -> /cmd_vel
+    -> ranger_base
+    -> robot motion
+\end{lstlisting}
+
+二维栅格地图主要用于路径规划和全局代价地图；实时激光点云主要进入局部 rolling costmap
+的障碍物层；三维 PCD 地图主要用于 NDT 激光定位。三者共同决定机器人能否在 RViz2 中
+正确显示、规划并运动。
+
+\section{运行状态检查}
+
+检查关键话题：
+
+\begin{lstlisting}[style=rosbash,language=bash]
+ros2 topic list
+ros2 topic hz /velodyne_points
+ros2 topic hz /imu/data
+ros2 topic echo /hdl_status
+ros2 topic echo /cmd_vel
+\end{lstlisting}
+
+检查 TF：
+
+\begin{lstlisting}[style=rosbash,language=bash]
+ros2 run tf2_tools view_frames
+ros2 run tf2_ros tf2_echo map base_link
+ros2 run tf2_ros tf2_echo base_link velodyne
+\end{lstlisting}
+
+检查 Nav2 生命周期：
+
+\begin{lstlisting}[style=rosbash,language=bash]
+ros2 lifecycle get /map_server
+ros2 lifecycle get /planner_server
+ros2 lifecycle get /controller_server
+\end{lstlisting}
+
+检查底盘和 CAN：
+
+\begin{lstlisting}[style=rosbash,language=bash]
+candump can1
+ros2 topic echo /wheel/odom
+\end{lstlisting}
+
+\section{常见问题}
+
+\subsection{二维地图存在错误障碍物}
+
+处理方法：
+\begin{itemize}
+  \item 使用 GIMP 打开 \texttt{maps/map.pgm}。
+  \item 放大后手动移除孤立噪点或错误障碍区。
+  \item 使用原名导出并覆盖 \texttt{map.pgm}。
+\end{itemize}
+
+\subsection{点云和二维地图没有对齐}
+
+处理方法：
+\begin{itemize}
+  \item 在 RViz2 中使用 \textbf{2D Pose Estimate} 重新设置初始位姿。
+  \item 确认选择的位置和朝向与机器人真实姿态一致。
+  \item 等待 NDT 收敛后再下发导航目标。
+  \item 如果仍然偏移，检查 \texttt{map.pcd}、\texttt{map.pgm} 和 \texttt{map.yaml} 是否来自同一次建图。
+\end{itemize}
+
+\subsection{下发目标后机器人不动}
+
+检查项目：
+\begin{itemize}
+  \item 急停是否释放，遥控器是否允许自主控制。
+  \item \texttt{/cmd\_vel} 是否有速度输出。
+  \item 底盘驱动和 CAN 通信是否正常。
+  \item Nav2 的 planner、controller 和 bt\_navigator 是否为 active。
+  \item 目标点是否落在二维地图的可通行区域内。
+\end{itemize}
+
+\subsection{能定位但无法规划路径}
+
+检查项目：
+\begin{itemize}
+  \item \texttt{maps/map.yaml} 和 \texttt{maps/map.pgm} 是否正确加载。
+  \item 机器人当前位置是否位于二维地图可通行区域内。
+  \item 目标点是否落在障碍物或未知区域中。
+  \item 全局代价地图、机器人位姿和地图是否处于同一坐标系。
+\end{itemize}
+
+\subsection{找不到 CAN 或 IMU 端口}
+
+检查项目：
+\begin{lstlisting}[style=rosbash,language=bash]
+ip link
+ls -l /dev/ttyUSB*
+\end{lstlisting}
+
+如需覆盖默认端口：
+\begin{lstlisting}[style=rosbash,language=bash]
+CAN_PORT=can0 ./scripts/start_base.sh
+BYNAV_PORT=/dev/ttyUSB1 ./scripts/start_bynav.sh
+\end{lstlisting}
+
+\end{document}
