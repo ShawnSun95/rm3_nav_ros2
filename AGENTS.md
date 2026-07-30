@@ -240,3 +240,28 @@ Real-robot verification must be staged carefully:
 3. Build or load a map that matches the current site.
 4. Use RViz2 `2D Pose Estimate` to initialize NDT.
 5. Send a short, low-speed Nav2 goal with emergency stop available.
+
+## Codex Desktop And WSL Command Notes
+
+This repository lives inside WSL at `/home/xsun/rm3_nav_ros2`, while Codex Desktop may launch commands through Windows PowerShell. To avoid Windows/WSL boundary issues, follow these rules when running tools here:
+
+- Prefer executing repository commands inside WSL with an explicit working directory:
+
+```powershell
+wsl -d Ubuntu-22.04 --cd /home/xsun/rm3_nav_ros2 -- bash -lc "<command>"
+```
+
+- Do not rely on PowerShell `workdir` being set to `\\wsl.localhost\...`; it may silently fall back to `C:\WINDOWS\System32\WindowsPowerShell\v1.0`, causing `git`, `rg`, or relative paths to run in the wrong directory.
+- Be careful with shell metacharacters in commands sent from PowerShell. Pipes, heredocs, `<...>` C++ templates, `$()` substitutions, and nested quotes can be interpreted by PowerShell before WSL receives them. For complex scripts, put the script in a temporary file or run a simple `bash -lc` command whose quoting has been checked.
+- Inside WSL, `rg` may resolve to the Codex Windows bundled binary under `/mnt/c/Program Files/...`, which can fail with permission errors. If that happens, use native WSL tools such as `find`, `grep`, `sed`, and `git grep`, or call `/usr/bin/rg` only if it exists.
+- Prefer WSL paths (`/home/xsun/rm3_nav_ros2/...`) in commands and logs. Avoid mixing UNC paths and Linux paths in the same operation.
+- For ROS 2 validation, source ROS and the workspace inside the same WSL shell invocation:
+
+```bash
+source /opt/ros/humble/setup.bash
+source install/setup.bash
+colcon build --symlink-install --packages-select <package> --cmake-args -DCMAKE_BUILD_TYPE=Release
+```
+
+- If a repository script is documented as `./scripts/name.sh` but fails with `Permission denied`, check `ls -l scripts/name.sh` and set the executable bit with `chmod +x scripts/name.sh` when appropriate.
+

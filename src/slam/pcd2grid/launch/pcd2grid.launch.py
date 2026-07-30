@@ -4,6 +4,7 @@ from launch import LaunchDescription
 from launch.actions import DeclareLaunchArgument
 from launch.substitutions import LaunchConfiguration
 from launch_ros.actions import Node
+from launch_ros.parameter_descriptions import ParameterValue
 
 
 def generate_launch_description():
@@ -13,6 +14,15 @@ def generate_launch_description():
             'pcd_file', default_value=str(default_maps / 'map.pcd')),
         DeclareLaunchArgument(
             'map_output', default_value=str(default_maps / 'map')),
+        DeclareLaunchArgument('remove_ground', default_value='true'),
+        DeclareLaunchArgument('ground_grid_resolution', default_value='0.4'),
+        DeclareLaunchArgument('ground_height_threshold', default_value='0.25'),
+        DeclareLaunchArgument('ground_height_quantile', default_value='0.2'),
+        DeclareLaunchArgument('ground_neighbor_radius', default_value='1'),
+        DeclareLaunchArgument('ground_min_points_per_cell', default_value='3'),
+        DeclareLaunchArgument('occupancy_min_z', default_value='0.2'),
+        DeclareLaunchArgument('occupancy_max_z', default_value='1.8'),
+        DeclareLaunchArgument('resolution', default_value='0.05'),
         Node(
             package='pcd2grid', executable='pcd2grid_node',
             name='pcd2grid', output='screen',
@@ -23,10 +33,16 @@ def generate_launch_description():
                 'filter_leaf_size_m': 0.02,
                 'pointcloud_min_z': -100.0,
                 'pointcloud_max_z': 100.0,
-                'occupancy_min_z': 0.2,
-                'occupancy_max_z': 1.8,
+                'occupancy_min_z': ParameterValue(LaunchConfiguration('occupancy_min_z'), value_type=float),
+                'occupancy_max_z': ParameterValue(LaunchConfiguration('occupancy_max_z'), value_type=float),
                 'occupancy_2d_ground_relative': True,
-                'resolution': 0.05,
+                'remove_ground': ParameterValue(LaunchConfiguration('remove_ground'), value_type=bool),
+                'ground_grid_resolution': ParameterValue(LaunchConfiguration('ground_grid_resolution'), value_type=float),
+                'ground_height_threshold': ParameterValue(LaunchConfiguration('ground_height_threshold'), value_type=float),
+                'ground_height_quantile': ParameterValue(LaunchConfiguration('ground_height_quantile'), value_type=float),
+                'ground_neighbor_radius': ParameterValue(LaunchConfiguration('ground_neighbor_radius'), value_type=int),
+                'ground_min_points_per_cell': ParameterValue(LaunchConfiguration('ground_min_points_per_cell'), value_type=int),
+                'resolution': ParameterValue(LaunchConfiguration('resolution'), value_type=float),
                 'compress_map': True,
                 'unknown_as_free': True,
                 'latch': True,
