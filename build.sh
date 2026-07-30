@@ -52,6 +52,7 @@ run_apt_install \
   python3-rosdep \
   python3-vcstool \
   libboost-all-dev \
+  libasio-dev \
   libeigen3-dev \
   libgeographic-dev \
   libomp-dev \
