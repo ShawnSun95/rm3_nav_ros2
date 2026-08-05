@@ -19,6 +19,7 @@ compile_commands.json
 *.lib
 *.exe
 *.pdf
+*.png
 
 # Python cache/test artifacts
 __pycache__/

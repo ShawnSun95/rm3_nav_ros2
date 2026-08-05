@@ -3,8 +3,8 @@
     feature_extract_enable: false
     point_filter_num: 3
     max_iteration: 3
-    filter_size_surf: 0.5
-    filter_size_map: 0.5
+    filter_size_surf: 0.2
+    filter_size_map: 0.2
     cube_side_length: 3000.0
     runtime_pos_log_enable: true
     map_file_path: "./test.pcd"
@@ -22,10 +22,14 @@
       blind: 1.0
       timestamp_unit: 0
     mapping:
-      acc_cov: 0.1
-      gyr_cov: 0.1
-      b_acc_cov: 0.0001
-      b_gyr_cov: 0.0001
+      # acc_cov: 0.1
+      # gyr_cov: 0.1
+      # b_acc_cov: 0.0001
+      # b_gyr_cov: 0.0001
+      acc_cov: 1e-3
+      gyr_cov: 1e-4
+      b_acc_cov: 1e-5
+      b_gyr_cov: 1e-7
       fov_degree: 90.0
       det_range: 450.0
       extrinsic_est_en: false
