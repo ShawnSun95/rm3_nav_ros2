@@ -1,0 +1,103 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta name="theme-color" content="#07110f">
+  <title>RM3 · 自主导航控制台</title>
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand">
+      <span class="brand-mark">R3</span>
+      <div><b>RM3 CONTROL</b><small>自主导航控制台</small></div>
+    </div>
+    <div class="connection">
+      <span id="connectionDot" class="dot"></span>
+      <div><b id="connectionText">正在连接</b><small id="endpointText">ROS Bridge</small></div>
+      <button id="settingsBtn" class="icon-btn" aria-label="连接设置">⚙</button>
+    </div>
+  </header>
+
+  <main class="layout">
+    <section class="map-panel panel">
+      <div class="section-head">
+        <div><span class="eyebrow">LIVE MAP</span><h1>任务地图</h1></div>
+        <div class="map-tools">
+          <button id="centerBtn" class="tool active">◎ 跟随车辆</button>
+          <button id="clearGoalBtn" class="tool">× 清除目标</button>
+        </div>
+      </div>
+      <div id="mapStage" class="map-stage">
+        <canvas id="mapCanvas"></canvas>
+        <div id="mapEmpty" class="map-empty">
+          <span class="radar"></span>
+          <b>等待地图数据</b>
+          <small>连接后将显示 /map 占据栅格</small>
+        </div>
+        <div class="map-hint">单击设置目标位置 · 拖动调整朝向</div>
+        <div class="zoom-controls">
+          <button id="zoomIn">＋</button><button id="zoomOut">−</button>
+        </div>
+      </div>
+      <div class="mission-bar">
+        <div class="mission-state"><span class="pulse"></span><div><small>当前任务</small><b id="missionText">待命</b></div></div>
+        <div class="mission-metrics">
+          <div><small>目标距离</small><b id="goalDistance">—</b></div>
+          <div><small>运行时间</small><b id="runTime">00:00</b></div>
+        </div>
+        <button id="cancelNavBtn" class="secondary danger-text" disabled>取消任务</button>
+        <button id="startNavBtn" class="primary" disabled>开始导航 <span>→</span></button>
+      </div>
+    </section>
+
+    <aside class="sidebar">
+      <section class="panel status-card">
+        <div class="section-head compact"><div><span class="eyebrow">ROBOT STATUS</span><h2>车辆状态</h2></div><span id="robotStateBadge" class="badge">离线</span></div>
+        <div class="battery-row">
+          <div class="battery"><i id="batteryFill"></i></div>
+          <div><b id="batteryValue">--%</b><small id="batteryVoltage">等待电池数据</small></div>
+        </div>
+        <div class="stat-grid">
+          <div><small>线速度</small><b id="linearSpeed">0.00</b><em>m/s</em></div>
+          <div><small>角速度</small><b id="angularSpeed">0.00</b><em>rad/s</em></div>
+          <div><small>位置 X</small><b id="positionX">0.00</b><em>m</em></div>
+          <div><small>位置 Y</small><b id="positionY">0.00</b><em>m</em></div>
+        </div>
+      </section>
+
+      <section class="panel teleop-card">
+        <div class="section-head compact"><div><span class="eyebrow">MANUAL CONTROL</span><h2>手动遥控</h2></div><label class="switch"><input id="teleopToggle" type="checkbox"><span></span></label></div>
+        <div class="teleop-body disabled" id="teleopBody">
+          <div class="speed-setting"><span>速度限制</span><b id="speedLabel">0.35 m/s</b></div>
+          <input id="speedRange" type="range" min="0.1" max="0.75" value="0.35" step="0.05">
+          <div class="dpad">
+            <button data-drive="forward" aria-label="前进">▲</button>
+            <button data-drive="left" aria-label="左转">↶</button>
+            <button class="stop" data-drive="stop" aria-label="停止">■</button>
+            <button data-drive="right" aria-label="右转">↷</button>
+            <button data-drive="backward" aria-label="后退">▼</button>
+          </div>
+          <small class="key-hint">支持键盘 W A S D / 方向键，松键即停</small>
+        </div>
+      </section>
+
+      <button id="emergencyBtn" class="emergency"><span>!</span><div><b>紧急停止</b><small>立即发送零速度并取消导航</small></div></button>
+    </aside>
+  </main>
+
+  <dialog id="settingsDialog">
+    <form method="dialog">
+      <div class="dialog-head"><h2>连接设置</h2><button value="cancel">×</button></div>
+      <label>ROSBridge 地址<input id="bridgeInput" placeholder="ws://机器人IP:9090"></label>
+      <p>浏览器需要能够访问机器人 9090 端口。默认使用当前网页主机。</p>
+      <div class="dialog-actions"><button value="cancel" class="secondary">取消</button><button id="saveBridgeBtn" value="default" class="primary">保存并重连</button></div>
+    </form>
+  </dialog>
+
+  <div id="toast" role="status"></div>
+  <script src="https://cdn.jsdelivr.net/npm/roslib@2.1.0/build/roslib.min.js"></script>
+  <script src="app.js"></script>
+</body>
+</html>

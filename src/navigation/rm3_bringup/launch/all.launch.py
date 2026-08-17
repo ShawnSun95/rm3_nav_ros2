@@ -3,6 +3,7 @@ import os
 from ament_index_python.packages import get_package_share_directory
 from launch import LaunchDescription
 from launch.actions import DeclareLaunchArgument, IncludeLaunchDescription, TimerAction
+from launch.conditions import IfCondition
 from launch.launch_description_sources import PythonLaunchDescriptionSource
 from launch.substitutions import LaunchConfiguration
 
@@ -28,6 +29,8 @@ def generate_launch_description():
         DeclareLaunchArgument('map', default_value=os.path.join(maps_dir, 'map.yaml')),
         DeclareLaunchArgument('globalmap_pcd', default_value=os.path.join(maps_dir, 'map.pcd')),
         DeclareLaunchArgument('rviz', default_value='true'),
+        DeclareLaunchArgument('web', default_value='true'),
+        DeclareLaunchArgument('web_port', default_value='8080'),
     ]
     base = include(share, 'base.launch.py', {
         'can_port': LaunchConfiguration('can_port'),
@@ -44,5 +47,10 @@ def generate_launch_description():
         'globalmap_pcd': LaunchConfiguration('globalmap_pcd'),
         'rviz': LaunchConfiguration('rviz'),
     })
+    web = IncludeLaunchDescription(
+        PythonLaunchDescriptionSource(os.path.join(share, 'launch', 'web.launch.py')),
+        launch_arguments={'web_port': LaunchConfiguration('web_port')}.items(),
+        condition=IfCondition(LaunchConfiguration('web')))
     return LaunchDescription(declarations + [
-        base, sensors, TimerAction(period=3.0, actions=[navigation])])
+        base, sensors, TimerAction(period=3.0, actions=[navigation]),
+        web])
