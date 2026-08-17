@@ -23,6 +23,7 @@ def generate_launch_description():
         DeclareLaunchArgument('points_topic', default_value='/velodyne_points'),
         DeclareLaunchArgument('imu_topic', default_value='/imu/data'),
         DeclareLaunchArgument('map_frame', default_value='map'),
+        DeclareLaunchArgument('odom_frame', default_value='odom'),
         DeclareLaunchArgument('base_frame', default_value='base_link'),
         DeclareLaunchArgument('lidar_frame', default_value='velodyne'),
         DeclareLaunchArgument('use_imu', default_value='true'),
@@ -41,7 +42,7 @@ def generate_launch_description():
     static_imu = Node(
         package='tf2_ros', executable='static_transform_publisher',
         name='base_to_imu',
-        arguments=['--x', '0.24', '--y', '0', '--z', '0.13',
+        arguments=['--x', '0.24', '--y', '0', '--z', '0.33',
                    '--roll', '0', '--pitch', '0', '--yaw', '0',
                    '--frame-id', LaunchConfiguration('base_frame'),
                    '--child-frame-id', 'imu_link'])
@@ -53,9 +54,10 @@ def generate_launch_description():
             'points_topic': LaunchConfiguration('points_topic'),
             'imu_topic': LaunchConfiguration('imu_topic'),
             'map_frame': LaunchConfiguration('map_frame'),
+            'odom_frame': LaunchConfiguration('odom_frame'),
             'base_frame': LaunchConfiguration('base_frame'),
             'lidar_frame': LaunchConfiguration('lidar_frame'),
-            'odom_topic': '/odom',
+            'odom_topic': '/ndt/odom',
             'use_imu': LaunchConfiguration('use_imu'),
             'use_sim_time': LaunchConfiguration('use_sim_time'),
         }])

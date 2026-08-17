@@ -19,7 +19,7 @@ def generate_launch_description():
         DeclareLaunchArgument('odom_frame', default_value='odom'),
         DeclareLaunchArgument('base_frame', default_value='base_link'),
         DeclareLaunchArgument('base_update_rate', default_value='50'),
-        # Wheel odometry is diagnostic only; navigation never consumes it.
+        # Wheel odometry provides the continuous local motion used by Nav2.
         DeclareLaunchArgument('wheel_odom_topic', default_value='/wheel/odom'),
     ]
     base = IncludeLaunchDescription(
@@ -31,6 +31,6 @@ def generate_launch_description():
             'base_frame': LaunchConfiguration('base_frame'),
             'update_rate': LaunchConfiguration('base_update_rate'),
             'odom_topic_name': LaunchConfiguration('wheel_odom_topic'),
-            'publish_odom_tf': 'false',
+            'publish_odom_tf': 'true',
         }.items())
     return LaunchDescription(args + [base])

@@ -38,9 +38,10 @@ public:
     points_topic_ = declare_parameter("points_topic", std::string("/velodyne_points"));
     imu_topic_ = declare_parameter("imu_topic", std::string("/imu/data"));
     map_frame_ = declare_parameter("map_frame", std::string("map"));
+    odom_frame_ = declare_parameter("odom_frame", std::string("odom"));
     base_frame_ = declare_parameter("base_frame", std::string("base_link"));
     lidar_frame_ = declare_parameter("lidar_frame", std::string("velodyne"));
-    odom_topic_ = declare_parameter("odom_topic", std::string("/odom"));
+    odom_topic_ = declare_parameter("odom_topic", std::string("/ndt/odom"));
     use_imu_ = declare_parameter("use_imu", true);
     invert_gyro_ = declare_parameter("invert_imu_gyro", false);
     lidar_timeout_ms_ = declare_parameter("lidar_timeout_ms", 9999);
@@ -57,7 +58,7 @@ public:
     else if (method == "DIRECT7") ndt_.setNeighborhoodSearchMethod(pclomp::DIRECT7);
     else ndt_.setNeighborhoodSearchMethod(pclomp::KDTREE);
 
-    const auto t = declare_parameter("lidar_to_base_translation", std::vector<double>{-0.24,0,0.24});
+    const auto t = declare_parameter("lidar_to_base_translation", std::vector<double>{0.24,0,0.46});
     const auto r = declare_parameter("lidar_to_base_rpy", std::vector<double>{0,0,0});
     lidar_to_base_ = Eigen::Affine3f::Identity();
     lidar_to_base_.translation() = Eigen::Vector3f(t.at(0),t.at(1),t.at(2));
@@ -119,7 +120,7 @@ private:
     pose_=Eigen::Matrix4f::Identity();
     pose_.block<3,3>(0,0)=Eigen::Quaternionf(q.w,q.x,q.y,q.z).normalized().toRotationMatrix();
     pose_.block<3,1>(0,3)=Eigen::Vector3f(p.x,p.y,p.z);
-    initialized_=true; accumulated_yaw_=0.0;
+    initialized_=true; accumulated_yaw_=0.0; map_to_odom_valid_=false;
     RCLCPP_INFO(get_logger(), "Initial pose updated from /initialpose");
   }
 
@@ -147,9 +148,24 @@ private:
     auto filtered=std::make_shared<Cloud>(); vg.filter(*filtered);
 
     Eigen::Matrix4f guess;
+    Eigen::Matrix4f odom_to_base = Eigen::Matrix4f::Identity();
+    bool have_odom_to_base = false;
+    try {
+      const auto odom_tf = tf_buffer_.lookupTransform(
+        odom_frame_, base_frame_, stamp, rclcpp::Duration::from_seconds(0.1));
+      odom_to_base = tf2::transformToEigen(odom_tf).matrix().cast<float>();
+      have_odom_to_base = true;
+    } catch (const tf2::TransformException &ex) {
+      RCLCPP_WARN_THROTTLE(
+        get_logger(), *get_clock(), 2000,
+        "Cannot look up %s -> %s at scan time; using the previous NDT pose as the initial guess: %s",
+        odom_frame_.c_str(), base_frame_.c_str(), ex.what());
+    }
     {
-      std::lock_guard<std::mutex> lock(mutex_); guess=pose_;
-      if (use_imu_ && std::abs(accumulated_yaw_)<0.8)
+      std::lock_guard<std::mutex> lock(mutex_);
+      guess = have_odom_to_base && map_to_odom_valid_
+        ? map_to_odom_ * odom_to_base : pose_;
+      if (!have_odom_to_base && use_imu_ && std::abs(accumulated_yaw_)<0.8)
         guess.block<3,3>(0,0) *= Eigen::AngleAxisf(accumulated_yaw_,Eigen::Vector3f::UnitZ()).toRotationMatrix();
       accumulated_yaw_=0.0;
     }
@@ -157,12 +173,20 @@ private:
     auto aligned=std::make_shared<Cloud>(); ndt_.setInputSource(filtered); ndt_.align(*aligned,guess);
     const auto ndt_end = std::chrono::steady_clock::now();
     if (!ndt_.hasConverged()) RCLCPP_WARN_THROTTLE(get_logger(),*get_clock(),2000,"NDT did not converge");
+    Eigen::Matrix4f map_to_base = ndt_.getFinalTransformation();
+    Eigen::Matrix4f map_to_odom = Eigen::Matrix4f::Identity();
     {
-      std::lock_guard<std::mutex> lock(mutex_); pose_=ndt_.getFinalTransformation();
+      std::lock_guard<std::mutex> lock(mutex_);
+      pose_ = map_to_base;
+      if (have_odom_to_base) {
+        map_to_odom_ = map_to_base * odom_to_base.inverse();
+        map_to_odom_valid_ = true;
+      }
+      map_to_odom = map_to_odom_;
     }
     sensor_msgs::msg::PointCloud2 aligned_msg; pcl::toROSMsg(*aligned,aligned_msg);
     aligned_msg.header.stamp=msg->header.stamp; aligned_msg.header.frame_id=map_frame_; aligned_pub_->publish(aligned_msg);
-    publish_pose(stamp, pose_);
+    publish_pose(stamp, map_to_base, map_to_odom, have_odom_to_base);
 
     double status_ms = 0.0;
     if (status_pub_->get_subscription_count() > 0) {
@@ -189,11 +213,14 @@ private:
     }
   }
 
-  void publish_pose(const rclcpp::Time &stamp, const Eigen::Matrix4f &map_to_base) {
-    const Eigen::Isometry3d map_to_base_isometry(map_to_base.cast<double>());
-    auto tf=tf2::eigenToTransform(map_to_base_isometry);
-    tf.header.stamp=stamp; tf.header.frame_id=map_frame_; tf.child_frame_id=base_frame_;
-    tf.transform.translation.z=0.0; tf_broadcaster_.sendTransform(tf);
+  void publish_pose(const rclcpp::Time &stamp, const Eigen::Matrix4f &map_to_base,
+                    const Eigen::Matrix4f &map_to_odom, bool publish_tf) {
+    if (publish_tf) {
+      const Eigen::Isometry3d map_to_odom_isometry(map_to_odom.cast<double>());
+      auto tf=tf2::eigenToTransform(map_to_odom_isometry);
+      tf.header.stamp=stamp; tf.header.frame_id=map_frame_; tf.child_frame_id=odom_frame_;
+      tf.transform.translation.z=0.0; tf_broadcaster_.sendTransform(tf);
+    }
 
     double latest_gyro;
     {
@@ -223,11 +250,13 @@ private:
     out.status.push_back(st); status_pub_->publish(out);
   }
 
-  std::string points_topic_,imu_topic_,map_frame_,base_frame_,lidar_frame_,odom_topic_;
+  std::string points_topic_,imu_topic_,map_frame_,odom_frame_,base_frame_,lidar_frame_,odom_topic_;
   bool use_imu_,invert_gyro_,initialized_{false},map_ready_{false};
   int lidar_timeout_ms_,imu_timeout_ms_; double leaf_,status_corr_dist_,status_valid_dist_;
   double accumulated_yaw_{0},latest_gyro_{0}; rclcpp::Time last_imu_stamp_{0,0,RCL_ROS_TIME};
-  Eigen::Affine3f lidar_to_base_; Eigen::Matrix4f pose_; std::mutex mutex_;
+  Eigen::Affine3f lidar_to_base_; Eigen::Matrix4f pose_;
+  Eigen::Matrix4f map_to_odom_{Eigen::Matrix4f::Identity()};
+  bool map_to_odom_valid_{false}; std::mutex mutex_;
   pclomp::NormalDistributionsTransform<PointT,PointT> ndt_; Cloud::Ptr map_;
   pcl::KdTreeFLANN<PointT>::Ptr status_tree_;
   tf2_ros::Buffer tf_buffer_; tf2_ros::TransformListener tf_listener_; tf2_ros::TransformBroadcaster tf_broadcaster_;
