@@ -2,9 +2,10 @@ import os
 
 from ament_index_python.packages import get_package_share_directory
 from launch import LaunchDescription
-from launch.actions import DeclareLaunchArgument, IncludeLaunchDescription
+from launch.actions import DeclareLaunchArgument, GroupAction, IncludeLaunchDescription
 from launch.launch_description_sources import AnyLaunchDescriptionSource
 from launch.substitutions import LaunchConfiguration
+from launch_ros.actions import SetRemap
 
 
 def generate_launch_description():
@@ -33,4 +34,10 @@ def generate_launch_description():
             'odom_topic_name': LaunchConfiguration('wheel_odom_topic'),
             'publish_odom_tf': 'true',
         }.items())
-    return LaunchDescription(args + [base])
+    # Route every velocity source (Nav2 and teleoperation) through Collision
+    # Monitor before the command reaches the Ranger driver.
+    protected_base = GroupAction(actions=[
+        SetRemap(src='/cmd_vel', dst='/cmd_vel_safe'),
+        base,
+    ])
+    return LaunchDescription(args + [protected_base])

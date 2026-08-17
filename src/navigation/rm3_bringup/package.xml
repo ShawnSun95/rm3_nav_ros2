@@ -13,6 +13,7 @@
   <exec_depend>launch_ros</exec_depend>
   <exec_depend>nav2_bringup</exec_depend>
   <exec_depend>nav2_mppi_controller</exec_depend>
+  <exec_depend>nav2_collision_monitor</exec_depend>
   <exec_depend>hdl_localization_ros2</exec_depend>
   <exec_depend>bynav_ros_driver</exec_depend>
   <exec_depend>ranger_bringup</exec_depend>

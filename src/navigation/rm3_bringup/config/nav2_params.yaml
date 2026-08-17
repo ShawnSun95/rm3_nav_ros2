@@ -60,7 +60,7 @@ controller_server:
       ConstraintCritic: {enabled: true, cost_weight: 4.0}
       CostCritic:
         enabled: true
-        cost_weight: 3.81
+        cost_weight: 6.0
         collision_cost: 1000000.0
         critical_cost: 300.0
         consider_footprint: true
@@ -79,26 +79,41 @@ controller_server:
 global_costmap:
   global_costmap:
     ros__parameters:
-      update_frequency: 5.0
-      publish_frequency: 2.0
+      update_frequency: 1.0
+      publish_frequency: 1.0
       global_frame: map
       robot_base_frame: base_link
       resolution: 0.1
       track_unknown_space: true
       footprint: "[[-0.40,-0.40],[-0.40,0.40],[0.40,0.40],[0.40,-0.40]]"
-      # Keep the global costmap static.  Before scan matching receives a valid
-      # /initialpose, map -> base_link is only an estimate; inserting lidar
-      # points here would leave obstacles at that old, incorrect map pose after
-      # localization jumps to the matched pose.  Live lidar obstacles belong in
-      # the rolling local costmap below.
-      plugins: [static_layer, inflation_layer]
+      # The static map supplies the site layout. The 2D obstacle layer also
+      # inserts current lidar obstacles so parked vehicles can affect Navfn.
+      # The rolling local costmap below keeps the higher-detail STVL data.
+      plugins: [static_layer, obstacle_layer, inflation_layer]
       static_layer:
         plugin: "nav2_costmap_2d::StaticLayer"
         map_subscribe_transient_local: true
+      obstacle_layer:
+        plugin: "nav2_costmap_2d::ObstacleLayer"
+        enabled: true
+        observation_sources: points
+        points:
+          topic: /velodyne_points
+          data_type: PointCloud2
+          marking: true
+          clearing: true
+          min_obstacle_height: 0.1
+          max_obstacle_height: 1.5
+          obstacle_min_range: 0.0
+          obstacle_max_range: 8.0
+          raytrace_min_range: 0.0
+          raytrace_max_range: 10.0
+          expected_update_rate: 0.2
+          observation_persistence: 0.3
       inflation_layer:
         plugin: "nav2_costmap_2d::InflationLayer"
-        inflation_radius: 0.3
-        cost_scaling_factor: 5.0
+        inflation_radius: 0.75
+        cost_scaling_factor: 2.0
       always_send_full_costmap: false
 
 local_costmap:
@@ -117,7 +132,7 @@ local_costmap:
       stvl_obstacle_layer:
         plugin: "spatio_temporal_voxel_layer/SpatioTemporalVoxelLayer"
         enabled: true
-        voxel_decay: 0.3
+        voxel_decay: 2.0
         decay_model: 0
         voxel_size: 0.05
         track_unknown_space: false
@@ -142,7 +157,7 @@ local_costmap:
           observation_persistence: 0.0
           inf_is_valid: false
           filter: "voxel"
-          voxel_min_points: 3
+          voxel_min_points: 0
           clear_after_reading: true
         points_clear:
           topic: /velodyne_points
@@ -158,8 +173,54 @@ local_costmap:
           model_type: 1
       inflation_layer:
         plugin: "nav2_costmap_2d::InflationLayer"
-        inflation_radius: 0.5
-        cost_scaling_factor: 5.0
+        inflation_radius: 0.75
+        cost_scaling_factor: 2.0
+
+collision_monitor:
+  ros__parameters:
+    use_sim_time: false
+    base_frame_id: base_link
+    odom_frame_id: odom
+    cmd_vel_in_topic: /cmd_vel
+    cmd_vel_out_topic: /cmd_vel_safe
+    transform_tolerance: 0.3
+    source_timeout: 0.5
+    base_shift_correction: true
+    stop_pub_timeout: 0.5
+    polygons: [StopZone, SlowdownZone, FootprintApproach]
+    StopZone:
+      type: polygon
+      points: [0.65, 0.48, 0.65, -0.48, -0.50, -0.48, -0.50, 0.48]
+      action_type: stop
+      max_points: 3
+      visualize: true
+      polygon_pub_topic: collision_stop_zone
+      enabled: true
+    SlowdownZone:
+      type: polygon
+      points: [1.20, 0.65, 1.20, -0.65, -0.65, -0.65, -0.65, 0.65]
+      action_type: slowdown
+      max_points: 3
+      slowdown_ratio: 0.35
+      visualize: true
+      polygon_pub_topic: collision_slowdown_zone
+      enabled: true
+    FootprintApproach:
+      type: polygon
+      action_type: approach
+      footprint_topic: /local_costmap/published_footprint
+      time_before_collision: 1.5
+      simulation_time_step: 0.1
+      max_points: 3
+      visualize: false
+      enabled: true
+    observation_sources: [pointcloud]
+    pointcloud:
+      type: pointcloud
+      topic: /velodyne_points
+      min_height: 0.1
+      max_height: 1.5
+      enabled: true
 
 bt_navigator:
   ros__parameters:

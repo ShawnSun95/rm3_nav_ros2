@@ -79,6 +79,17 @@ def generate_launch_description():
             'use_sim_time': LaunchConfiguration('use_sim_time'),
             'autostart': 'true', 'use_composition': 'False',
         }.items())
+    collision_monitor = Node(
+        package='nav2_collision_monitor', executable='collision_monitor',
+        name='collision_monitor', output='screen',
+        parameters=[LaunchConfiguration('params_file'), {
+            'use_sim_time': LaunchConfiguration('use_sim_time'),
+        }])
+    collision_lifecycle = Node(
+        package='nav2_lifecycle_manager', executable='lifecycle_manager',
+        name='lifecycle_manager_collision_monitor', output='screen',
+        parameters=[{'autostart': True, 'node_names': ['collision_monitor'],
+                     'use_sim_time': LaunchConfiguration('use_sim_time')}])
     rviz = Node(
         package='rviz2', executable='rviz2', name='rviz2', output='screen',
         arguments=['-d', LaunchConfiguration('rviz_config')],
@@ -88,7 +99,9 @@ def generate_launch_description():
     # Bring the static map fully active before starting the Nav2 stack. Starting
     # every lifecycle node at once can starve the map lifecycle service on the
     # Jetson, leaving map_server configured but inactive and /map unpublished.
-    delayed_navigation = TimerAction(period=3.0, actions=[navigation, rviz])
+    delayed_navigation = TimerAction(
+        period=3.0,
+        actions=[navigation, collision_monitor, collision_lifecycle, rviz])
 
     return LaunchDescription(declarations + [
         static_lidar, static_imu, localization, map_server,

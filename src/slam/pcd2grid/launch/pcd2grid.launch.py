@@ -22,7 +22,7 @@ def generate_launch_description():
         DeclareLaunchArgument('ground_min_points_per_cell', default_value='3'),
         DeclareLaunchArgument('occupancy_min_z', default_value='0.2'),
         DeclareLaunchArgument('occupancy_max_z', default_value='1.8'),
-        DeclareLaunchArgument('resolution', default_value='0.05'),
+        DeclareLaunchArgument('resolution', default_value='0.10'),
         Node(
             package='pcd2grid', executable='pcd2grid_node',
             name='pcd2grid', output='screen',

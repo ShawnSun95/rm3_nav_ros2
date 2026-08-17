@@ -29,7 +29,7 @@ def generate_launch_description():
         DeclareLaunchArgument('pgm_z_min', default_value='-1.0'),
         DeclareLaunchArgument('pgm_z_max', default_value='1.0'),
         DeclareLaunchArgument('occupancy_max_z', default_value='1.8'),
-        DeclareLaunchArgument('resolution', default_value='0.05'),
+        DeclareLaunchArgument('resolution', default_value='0.10'),
         Node(
             package='pcd2grid', executable='pcd2grid_z_node',
             name='pcd2grid_z', output='screen',
