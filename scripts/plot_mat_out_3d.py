@@ -4,11 +4,29 @@
 from __future__ import annotations
 
 import argparse
+import os
 from pathlib import Path
+import tempfile
 
-import matplotlib.pyplot as plt
+# Use a writable cache in restricted/containerized environments.
+os.environ.setdefault(
+    "MPLCONFIGDIR", str(Path(tempfile.gettempdir()) / f"matplotlib-{os.getuid()}")
+)
+
+import matplotlib
 import numpy as np
-from mpl_toolkits.mplot3d import Axes3D  # noqa: F401 - registers 3d projection
+
+# Ubuntu's system ``mpl_toolkits`` can be imported during Python startup while
+# matplotlib itself comes from pip.  Make the toolkit lookup prefer the copy
+# shipped with the active matplotlib installation so their versions match.
+import mpl_toolkits
+
+_bundled_toolkits = str(Path(matplotlib.__file__).parent.parent / "mpl_toolkits")
+if _bundled_toolkits not in mpl_toolkits.__path__:
+    mpl_toolkits.__path__.insert(0, _bundled_toolkits)
+
+from mpl_toolkits.mplot3d import Axes3D
+import matplotlib.pyplot as plt
 
 
 def set_axes_equal(ax) -> None:

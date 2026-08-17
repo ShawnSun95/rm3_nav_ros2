@@ -32,33 +32,26 @@ setup_ros() {
   fi
 }
 
+# Configure USB-serial low-latency mode via sysfs latency_timer.
+# When enabled, sets the timer to 1 ms (minimum) to reduce receive
+# latency; when disabled, restores the default 16 ms.
 setup_serial_low_latency() {
-  local port="$1"
+  local port="${1:?usage: setup_serial_low_latency <port> <true|false>}"
   local enabled="${2:-true}"
+  local devname
+  devname="$(basename "${port}")"
+  local timer_path="/sys/bus/usb-serial/devices/${devname}/latency_timer"
 
-  if [[ "${enabled}" != "true" && "${enabled}" != "1" && "${enabled}" != "yes" ]]; then
+  if [[ ! -f "${timer_path}" ]]; then
+    echo "警告: ${timer_path} 不存在，跳过串口低延迟配置" >&2
     return 0
   fi
 
-  if [[ ! -e "${port}" ]]; then
-    echo "警告：串口 ${port} 不存在，跳过 low_latency 设置。" >&2
-    return 0
-  fi
-
-  if ! command -v setserial >/dev/null 2>&1; then
-    echo "警告：未找到 setserial，无法设置 ${port} low_latency。可安装：sudo apt install setserial" >&2
-    return 0
-  fi
-
-  if setserial -a "${port}" 2>/dev/null | grep -q 'low_latency'; then
-    echo "${port} 已启用 low_latency。"
-    return 0
-  fi
-
-  echo "设置 ${port} low_latency，降低 USB 串口 IMU 批量延迟..."
-  if [[ "${EUID}" -eq 0 ]]; then
-    setserial "${port}" low_latency
+  if [[ "${enabled}" == "true" ]]; then
+    echo 1 | sudo tee "${timer_path}" >/dev/null
+    echo "已设置 ${port} 低延迟模式 (latency_timer=1ms)"
   else
-    sudo setserial "${port}" low_latency
+    echo 16 | sudo tee "${timer_path}" >/dev/null
+    echo "已恢复 ${port} 默认延迟 (latency_timer=16ms)"
   fi
 }

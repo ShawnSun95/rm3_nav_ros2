@@ -18,6 +18,7 @@
 #include <pcl/kdtree/kdtree_flann.h>
 #include <pcl_conversions/pcl_conversions.h>
 #include <pclomp/ndt_omp.h>
+#include <rclcpp/executors/multi_threaded_executor.hpp>
 #include <rclcpp/rclcpp.hpp>
 #include <sensor_msgs/msg/imu.hpp>
 #include <sensor_msgs/msg/point_cloud2.hpp>
@@ -75,15 +76,22 @@ public:
     aligned_pub_ = create_publisher<sensor_msgs::msg::PointCloud2>("/aligned_points", rclcpp::SensorDataQoS());
     odom_pub_ = create_publisher<nav_msgs::msg::Odometry>(odom_topic_, 10);
     status_pub_ = create_publisher<diagnostic_msgs::msg::DiagnosticArray>("/hdl_status", 10);
+    localization_group_ = create_callback_group(rclcpp::CallbackGroupType::MutuallyExclusive);
+    imu_group_ = create_callback_group(rclcpp::CallbackGroupType::MutuallyExclusive);
+    rclcpp::SubscriptionOptions localization_options;
+    localization_options.callback_group = localization_group_;
+    rclcpp::SubscriptionOptions imu_options;
+    imu_options.callback_group = imu_group_;
     initialpose_sub_ = create_subscription<geometry_msgs::msg::PoseWithCovarianceStamped>(
-      "/initialpose", 10, std::bind(&HdlLocalization::initial_pose, this, std::placeholders::_1));
+      "/initialpose", 10, std::bind(&HdlLocalization::initial_pose, this, std::placeholders::_1),
+      localization_options);
     imu_sub_ = create_subscription<sensor_msgs::msg::Imu>(imu_topic_, rclcpp::SensorDataQoS(),
-      std::bind(&HdlLocalization::imu, this, std::placeholders::_1));
+      std::bind(&HdlLocalization::imu, this, std::placeholders::_1), imu_options);
 
     const auto map_path = declare_parameter("globalmap_pcd", std::string(""));
     load_map(map_path);
     points_sub_ = create_subscription<sensor_msgs::msg::PointCloud2>(points_topic_, rclcpp::SensorDataQoS(),
-      std::bind(&HdlLocalization::points, this, std::placeholders::_1));
+      std::bind(&HdlLocalization::points, this, std::placeholders::_1), localization_options);
   }
 
 private:
@@ -97,6 +105,8 @@ private:
     vg.setLeafSize(0.1f,0.1f,0.1f); vg.setInputCloud(raw);
     map_ = std::make_shared<Cloud>(); vg.filter(*map_);
     ndt_.setInputTarget(map_);
+    status_tree_ = std::make_shared<pcl::KdTreeFLANN<PointT>>();
+    status_tree_->setInputCloud(map_);
     map_ready_ = true;
     sensor_msgs::msg::PointCloud2 msg;
     pcl::toROSMsg(*map_, msg); msg.header.frame_id=map_frame_; msg.header.stamp=now(); map_pub_->publish(msg);
@@ -126,6 +136,7 @@ private:
   }
 
   void points(const sensor_msgs::msg::PointCloud2::SharedPtr msg) {
+    const auto callback_begin = std::chrono::steady_clock::now();
     if (!map_ready_ || !initialized_) return;
     const rclcpp::Time stamp(msg->header.stamp);
     if ((now()-stamp).seconds()*1000.0 > lidar_timeout_ms_) return;
@@ -142,14 +153,40 @@ private:
         guess.block<3,3>(0,0) *= Eigen::AngleAxisf(accumulated_yaw_,Eigen::Vector3f::UnitZ()).toRotationMatrix();
       accumulated_yaw_=0.0;
     }
+    const auto ndt_begin = std::chrono::steady_clock::now();
     auto aligned=std::make_shared<Cloud>(); ndt_.setInputSource(filtered); ndt_.align(*aligned,guess);
+    const auto ndt_end = std::chrono::steady_clock::now();
     if (!ndt_.hasConverged()) RCLCPP_WARN_THROTTLE(get_logger(),*get_clock(),2000,"NDT did not converge");
     {
       std::lock_guard<std::mutex> lock(mutex_); pose_=ndt_.getFinalTransformation();
     }
     sensor_msgs::msg::PointCloud2 aligned_msg; pcl::toROSMsg(*aligned,aligned_msg);
     aligned_msg.header.stamp=msg->header.stamp; aligned_msg.header.frame_id=map_frame_; aligned_pub_->publish(aligned_msg);
-    publish_pose(stamp, pose_); publish_status(stamp, aligned);
+    publish_pose(stamp, pose_);
+
+    double status_ms = 0.0;
+    if (status_pub_->get_subscription_count() > 0) {
+      const auto status_begin = std::chrono::steady_clock::now();
+      publish_status(stamp, aligned);
+      const auto status_end = std::chrono::steady_clock::now();
+      status_ms = std::chrono::duration<double, std::milli>(status_end - status_begin).count();
+    }
+
+    const auto callback_end = std::chrono::steady_clock::now();
+    const double ndt_ms =
+      std::chrono::duration<double, std::milli>(ndt_end - ndt_begin).count();
+    const double total_ms =
+      std::chrono::duration<double, std::milli>(callback_end - callback_begin).count();
+    RCLCPP_INFO_THROTTLE(
+      get_logger(), *get_clock(), 2000,
+      "Localization timing: total=%.1f ms, ndt=%.1f ms, status=%.1f ms, "
+      "scan_points=%zu, filtered_points=%zu, map_points=%zu",
+      total_ms, ndt_ms, status_ms, lidar->size(), filtered->size(), map_->size());
+    if (total_ms > 300.0) {
+      RCLCPP_WARN_THROTTLE(
+        get_logger(), *get_clock(), 2000,
+        "Localization callback took %.1f ms; delayed TF publication is likely", total_ms);
+    }
   }
 
   void publish_pose(const rclcpp::Time &stamp, const Eigen::Matrix4f &map_to_base) {
@@ -158,19 +195,24 @@ private:
     tf.header.stamp=stamp; tf.header.frame_id=map_frame_; tf.child_frame_id=base_frame_;
     tf.transform.translation.z=0.0; tf_broadcaster_.sendTransform(tf);
 
+    double latest_gyro;
+    {
+      std::lock_guard<std::mutex> lock(mutex_);
+      latest_gyro = latest_gyro_;
+    }
     nav_msgs::msg::Odometry odom; odom.header.stamp=stamp; odom.header.frame_id=map_frame_; odom.child_frame_id=base_frame_;
     const Eigen::Quaternionf q(map_to_base.block<3,3>(0,0));
     odom.pose.pose.position.x=map_to_base(0,3); odom.pose.pose.position.y=map_to_base(1,3); odom.pose.pose.position.z=map_to_base(2,3);
     odom.pose.pose.orientation.x=q.x(); odom.pose.pose.orientation.y=q.y(); odom.pose.pose.orientation.z=q.z(); odom.pose.pose.orientation.w=q.w();
-    odom.twist.twist.angular.z=latest_gyro_; odom_pub_->publish(odom);
+    odom.twist.twist.angular.z=latest_gyro; odom_pub_->publish(odom);
   }
 
   void publish_status(const rclcpp::Time &stamp, const Cloud::Ptr &aligned) {
-    pcl::KdTreeFLANN<PointT> tree; tree.setInputCloud(map_);
     std::vector<int> ids(1); std::vector<float> d2(1); size_t valid=0,inliers=0; double error=0;
     for (const auto &pt:*aligned) {
       if (pt.getVector3fMap().norm()>status_valid_dist_) continue; ++valid;
-      if (tree.nearestKSearch(pt,1,ids,d2)>0 && d2[0]<status_corr_dist_*status_corr_dist_) {++inliers; error+=d2[0];}
+      if (status_tree_ && status_tree_->nearestKSearch(pt,1,ids,d2)>0 &&
+          d2[0]<status_corr_dist_*status_corr_dist_) {++inliers; error+=d2[0];}
     }
     diagnostic_msgs::msg::DiagnosticArray out; out.header.stamp=stamp;
     diagnostic_msgs::msg::DiagnosticStatus st; st.name="hdl_localization/scan_matching";
@@ -187,13 +229,23 @@ private:
   double accumulated_yaw_{0},latest_gyro_{0}; rclcpp::Time last_imu_stamp_{0,0,RCL_ROS_TIME};
   Eigen::Affine3f lidar_to_base_; Eigen::Matrix4f pose_; std::mutex mutex_;
   pclomp::NormalDistributionsTransform<PointT,PointT> ndt_; Cloud::Ptr map_;
+  pcl::KdTreeFLANN<PointT>::Ptr status_tree_;
   tf2_ros::Buffer tf_buffer_; tf2_ros::TransformListener tf_listener_; tf2_ros::TransformBroadcaster tf_broadcaster_;
   rclcpp::Subscription<sensor_msgs::msg::PointCloud2>::SharedPtr points_sub_;
   rclcpp::Subscription<sensor_msgs::msg::Imu>::SharedPtr imu_sub_;
   rclcpp::Subscription<geometry_msgs::msg::PoseWithCovarianceStamped>::SharedPtr initialpose_sub_;
+  rclcpp::CallbackGroup::SharedPtr localization_group_, imu_group_;
   rclcpp::Publisher<sensor_msgs::msg::PointCloud2>::SharedPtr map_pub_,aligned_pub_;
   rclcpp::Publisher<nav_msgs::msg::Odometry>::SharedPtr odom_pub_;
   rclcpp::Publisher<diagnostic_msgs::msg::DiagnosticArray>::SharedPtr status_pub_;
 };
 
-int main(int argc,char **argv) {rclcpp::init(argc,argv);rclcpp::spin(std::make_shared<HdlLocalization>());rclcpp::shutdown();return 0;}
+int main(int argc,char **argv) {
+  rclcpp::init(argc,argv);
+  auto node = std::make_shared<HdlLocalization>();
+  rclcpp::executors::MultiThreadedExecutor executor(rclcpp::ExecutorOptions(), 2);
+  executor.add_node(node);
+  executor.spin();
+  rclcpp::shutdown();
+  return 0;
+}
