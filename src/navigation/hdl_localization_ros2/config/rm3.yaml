@@ -9,6 +9,8 @@ hdl_localization:
     lidar_frame: velodyne
     odom_topic: /ndt/odom
     wheel_odom_topic: /wheel/odom
+    wheel_odom_buffer_sec: 3.0
+    wheel_odom_tolerance_sec: 0.15
     use_imu: true
     invert_imu_gyro: false
     lidar_timeout_ms: 9999

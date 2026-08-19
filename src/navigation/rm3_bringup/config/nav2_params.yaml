@@ -51,11 +51,14 @@ controller_server:
 
       # Primary RPP controller parameters. Heading rotation is disabled here;
       # the shim above owns that state transition.
-      desired_linear_vel: 0.25
-      lookahead_dist: 0.6
-      min_lookahead_dist: 0.35
-      max_lookahead_dist: 0.8
-      lookahead_time: 1.5
+      desired_linear_vel: 0.35
+      # At 0.25 m/s the previous velocity-scaled lookahead was only 0.375 m,
+      # which made RPP react to every small localization correction. Use a
+      # longer preview so steering changes are smoother and less oscillatory.
+      lookahead_dist: 0.8
+      min_lookahead_dist: 0.55
+      max_lookahead_dist: 1.0
+      lookahead_time: 2.5
       use_velocity_scaled_lookahead_dist: true
       rotate_to_heading_min_angle: 0.45
       use_rotate_to_heading: false

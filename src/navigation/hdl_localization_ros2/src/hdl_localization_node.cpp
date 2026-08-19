@@ -1,6 +1,7 @@
 #include <algorithm>
 #include <chrono>
 #include <cmath>
+#include <deque>
 #include <memory>
 #include <mutex>
 #include <string>
@@ -48,6 +49,8 @@ public:
     status_corr_dist_ = declare_parameter("status_max_correspondence_dist", 0.5);
     status_valid_dist_ = declare_parameter("status_max_valid_point_dist", 25.0);
     tf_future_offset_sec_ = declare_parameter("tf_future_offset_sec", 0.2);
+    wheel_odom_buffer_sec_ = declare_parameter("wheel_odom_buffer_sec", 3.0);
+    wheel_odom_tolerance_sec_ = declare_parameter("wheel_odom_tolerance_sec", 0.15);
 
     ndt_.setResolution(declare_parameter("ndt_resolution", 2.0));
     ndt_.setTransformationEpsilon(declare_parameter("transformation_epsilon", 0.01));
@@ -148,9 +151,70 @@ private:
     odom_to_base.block<3,3>(0,0) =
       Eigen::Quaternionf(q.w, q.x, q.y, q.z).normalized().toRotationMatrix();
     odom_to_base.block<3,1>(0,3) = Eigen::Vector3f(p.x, p.y, p.z);
+    rclcpp::Time stamp(msg->header.stamp);
+    if (stamp.nanoseconds() == 0) stamp = now();
     std::lock_guard<std::mutex> lock(mutex_);
     latest_odom_to_base_ = odom_to_base;
     wheel_odom_valid_ = true;
+    if (!wheel_odom_history_.empty() && stamp < wheel_odom_history_.back().stamp) {
+      RCLCPP_WARN_THROTTLE(
+        get_logger(), *get_clock(), 2000,
+        "Wheel odometry timestamp moved backwards; resetting interpolation buffer");
+      wheel_odom_history_.clear();
+    }
+    if (!wheel_odom_history_.empty() && stamp == wheel_odom_history_.back().stamp) {
+      wheel_odom_history_.back().pose = odom_to_base;
+    } else {
+      wheel_odom_history_.push_back({stamp, odom_to_base});
+    }
+    while (wheel_odom_history_.size() > 2 &&
+      (stamp - wheel_odom_history_.front().stamp).seconds() > wheel_odom_buffer_sec_)
+    {
+      wheel_odom_history_.pop_front();
+    }
+  }
+
+  static Eigen::Matrix4f interpolate_pose(
+    const Eigen::Matrix4f &a, const Eigen::Matrix4f &b, float ratio)
+  {
+    Eigen::Matrix4f result = Eigen::Matrix4f::Identity();
+    const Eigen::Quaternionf qa(a.block<3,3>(0,0));
+    const Eigen::Quaternionf qb(b.block<3,3>(0,0));
+    result.block<3,3>(0,0) = qa.slerp(ratio, qb).normalized().toRotationMatrix();
+    result.block<3,1>(0,3) =
+      (1.0f - ratio) * a.block<3,1>(0,3) + ratio * b.block<3,1>(0,3);
+    return result;
+  }
+
+  // Must be called with mutex_ held. Matching wheel odometry to the lidar
+  // timestamp prevents turn-rate motion between acquisition and processing
+  // from being folded into the NDT map correction.
+  bool wheel_pose_at(const rclcpp::Time &stamp, Eigen::Matrix4f &pose) const {
+    if (wheel_odom_history_.empty()) return false;
+    if (stamp <= wheel_odom_history_.front().stamp) {
+      if ((wheel_odom_history_.front().stamp - stamp).seconds() > wheel_odom_tolerance_sec_)
+        return false;
+      pose = wheel_odom_history_.front().pose;
+      return true;
+    }
+    if (stamp >= wheel_odom_history_.back().stamp) {
+      if ((stamp - wheel_odom_history_.back().stamp).seconds() > wheel_odom_tolerance_sec_)
+        return false;
+      pose = wheel_odom_history_.back().pose;
+      return true;
+    }
+    const auto upper = std::lower_bound(
+      wheel_odom_history_.begin(), wheel_odom_history_.end(), stamp,
+      [](const OdomSample &sample, const rclcpp::Time &time) {return sample.stamp < time;});
+    const auto lower = std::prev(upper);
+    const double span = (upper->stamp - lower->stamp).seconds();
+    if (span <= 0.0) {
+      pose = lower->pose;
+      return true;
+    }
+    const float ratio = static_cast<float>((stamp - lower->stamp).seconds() / span);
+    pose = interpolate_pose(lower->pose, upper->pose, ratio);
+    return true;
   }
 
   void points(const sensor_msgs::msg::PointCloud2::SharedPtr msg) {
@@ -169,8 +233,7 @@ private:
     bool have_odom_to_base = false;
     {
       std::lock_guard<std::mutex> lock(mutex_);
-      have_odom_to_base = wheel_odom_valid_;
-      if (have_odom_to_base) odom_to_base = latest_odom_to_base_;
+      have_odom_to_base = wheel_pose_at(stamp, odom_to_base);
       guess = have_odom_to_base && map_to_odom_valid_
         ? map_to_odom_ * odom_to_base : pose_;
       if (!have_odom_to_base && use_imu_ && std::abs(accumulated_yaw_)<0.8)
@@ -268,10 +331,16 @@ private:
   bool use_imu_,invert_gyro_,initialized_{false},map_ready_{false};
   int lidar_timeout_ms_,imu_timeout_ms_;
   double leaf_,status_corr_dist_,status_valid_dist_,tf_future_offset_sec_;
+  double wheel_odom_buffer_sec_,wheel_odom_tolerance_sec_;
   double accumulated_yaw_{0},latest_gyro_{0}; rclcpp::Time last_imu_stamp_{0,0,RCL_ROS_TIME};
   Eigen::Affine3f lidar_to_base_; Eigen::Matrix4f pose_;
   Eigen::Matrix4f map_to_odom_{Eigen::Matrix4f::Identity()};
   Eigen::Matrix4f latest_odom_to_base_{Eigen::Matrix4f::Identity()};
+  struct OdomSample {
+    rclcpp::Time stamp;
+    Eigen::Matrix4f pose;
+  };
+  std::deque<OdomSample> wheel_odom_history_;
   bool map_to_odom_valid_{false},wheel_odom_valid_{false}; std::mutex mutex_;
   pclomp::NormalDistributionsTransform<PointT,PointT> ndt_; Cloud::Ptr map_;
   pcl::KdTreeFLANN<PointT>::Ptr status_tree_;

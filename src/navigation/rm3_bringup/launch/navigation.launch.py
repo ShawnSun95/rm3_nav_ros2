@@ -30,6 +30,7 @@ def generate_launch_description():
         DeclareLaunchArgument('use_sim_time', default_value='false'),
         DeclareLaunchArgument('rviz', default_value='true'),
         DeclareLaunchArgument('rviz_config', default_value=os.path.join(share, 'rviz', 'nav.rviz')),
+        DeclareLaunchArgument('waypoint_marker_scale', default_value='2.0'),
     ]
 
     static_lidar = Node(
@@ -95,13 +96,21 @@ def generate_launch_description():
         arguments=['-d', LaunchConfiguration('rviz_config')],
         parameters=[{'use_sim_time': LaunchConfiguration('use_sim_time')}],
         condition=IfCondition(LaunchConfiguration('rviz')))
+    waypoint_marker_scaler = Node(
+        package='rm3_bringup', executable='waypoint_marker_scaler',
+        name='waypoint_marker_scaler', output='screen',
+        parameters=[{
+            'scale_factor': LaunchConfiguration('waypoint_marker_scale'),
+            'use_sim_time': LaunchConfiguration('use_sim_time'),
+        }])
 
     # Bring the static map fully active before starting the Nav2 stack. Starting
     # every lifecycle node at once can starve the map lifecycle service on the
     # Jetson, leaving map_server configured but inactive and /map unpublished.
     delayed_navigation = TimerAction(
         period=3.0,
-        actions=[navigation, collision_monitor, collision_lifecycle, rviz])
+        actions=[navigation, collision_monitor, collision_lifecycle,
+                 waypoint_marker_scaler, rviz])
 
     return LaunchDescription(declarations + [
         static_lidar, static_imu, localization, map_server,
