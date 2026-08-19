@@ -15,6 +15,12 @@ find_package(ament_cmake REQUIRED)
 install(DIRECTORY launch
   DESTINATION share/${PROJECT_NAME}/)
 
+install(PROGRAMS
+  scripts/bringup_can2usb.bash
+  scripts/install_gs_usb.bash
+  scripts/setup_can2usb.bash
+  DESTINATION lib/${PROJECT_NAME})
+
 if(BUILD_TESTING)
   find_package(ament_lint_auto REQUIRED)
   # the following line skips the linter which checks for copyrights

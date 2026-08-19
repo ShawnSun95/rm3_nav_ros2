@@ -1,7 +1,7 @@
 <?xml version='1.0'?>
 <launch>
 
-    <arg name="port_name" default="can0"/>
+    <arg name="port_name" default="can1"/>
     <arg name="robot_model" default="ranger_mini_v1"/>
     <arg name="odom_frame" default="odom"/>
     <arg name="base_frame" default="base_link" />
