@@ -84,6 +84,7 @@ install(TARGETS
 install(
   TARGETS
     align
+    ndt_omp
     ARCHIVE DESTINATION lib
     LIBRARY DESTINATION lib
     RUNTIME DESTINATION bin
@@ -97,5 +98,6 @@ install(
 
 ament_export_dependencies(rclcpp)
 ament_export_include_directories(include)
+ament_export_libraries(ndt_omp)
 
 ament_package()
