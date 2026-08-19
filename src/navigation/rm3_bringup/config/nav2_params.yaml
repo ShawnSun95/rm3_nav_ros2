@@ -32,7 +32,9 @@ controller_server:
     general_goal_checker:
       stateful: true
       plugin: "nav2_controller::SimpleGoalChecker"
-      xy_goal_tolerance: 0.2
+      # Stop within 10 cm of the requested pose. The previous 20 cm tolerance
+      # caused Nav2 to report success while a visible section remained.
+      xy_goal_tolerance: 0.1
       yaw_goal_tolerance: 6.28
     FollowPath:
       # First rotate in place until the path is close to the robot heading,
