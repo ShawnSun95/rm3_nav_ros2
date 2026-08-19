@@ -259,7 +259,9 @@ namespace bynav_ros_driver
      */
     inline double computeAngularVelocityFromRaw(double raw_gyro)
     {
-      return raw_gyro * imu_raw_gyro_scale_factor_ * M_PI / 180.0;
+      // RAWIMUSX contains an angular increment accumulated over one IMU
+      // sample. Convert it to the rad/s required by sensor_msgs/Imu.
+      return raw_gyro * imu_raw_gyro_scale_factor_ * imu_rate_ * M_PI / 180.0;
     }
 
     /**
@@ -267,7 +269,9 @@ namespace bynav_ros_driver
      */
     inline double computeLinearAccelerationFromRaw(double raw_acc)
     {
-      return raw_acc * imu_raw_accel_scale_factor_ ;
+      // RAWIMUSX acceleration fields are velocity increments per sample.
+      // Multiplying by the sampling rate produces m/s^2.
+      return raw_acc * imu_raw_accel_scale_factor_ * imu_rate_;
     }
 
     void processRawImuMsg(Oem7RawMessageIf::ConstPtr msg)
