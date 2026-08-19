@@ -32,7 +32,10 @@ def generate_launch_description():
             'base_frame': LaunchConfiguration('base_frame'),
             'update_rate': LaunchConfiguration('base_update_rate'),
             'odom_topic_name': LaunchConfiguration('wheel_odom_topic'),
-            'publish_odom_tf': 'true',
+            # NDT publishes map -> base_link directly. Wheel odometry remains
+            # available on /wheel/odom for controller velocity feedback, but
+            # must not create a second dynamic parent for base_link.
+            'publish_odom_tf': 'false',
         }.items())
     # Route every velocity source (Nav2 and teleoperation) through Collision
     # Monitor before the command reaches the Ranger driver.

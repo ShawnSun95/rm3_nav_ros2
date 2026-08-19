@@ -23,9 +23,7 @@
 #include <sensor_msgs/msg/imu.hpp>
 #include <sensor_msgs/msg/point_cloud2.hpp>
 #include <tf2_eigen/tf2_eigen.hpp>
-#include <tf2_ros/buffer.h>
 #include <tf2_ros/transform_broadcaster.h>
-#include <tf2_ros/transform_listener.h>
 
 using namespace std::chrono_literals;
 
@@ -33,8 +31,7 @@ class HdlLocalization : public rclcpp::Node {
   using PointT = pcl::PointXYZI;
   using Cloud = pcl::PointCloud<PointT>;
 public:
-  HdlLocalization() : Node("hdl_localization"), tf_buffer_(get_clock()),
-      tf_listener_(tf_buffer_), tf_broadcaster_(this) {
+  HdlLocalization() : Node("hdl_localization"), tf_broadcaster_(this) {
     points_topic_ = declare_parameter("points_topic", std::string("/velodyne_points"));
     imu_topic_ = declare_parameter("imu_topic", std::string("/imu/data"));
     map_frame_ = declare_parameter("map_frame", std::string("map"));
@@ -42,6 +39,7 @@ public:
     base_frame_ = declare_parameter("base_frame", std::string("base_link"));
     lidar_frame_ = declare_parameter("lidar_frame", std::string("velodyne"));
     odom_topic_ = declare_parameter("odom_topic", std::string("/ndt/odom"));
+    wheel_odom_topic_ = declare_parameter("wheel_odom_topic", std::string("/wheel/odom"));
     use_imu_ = declare_parameter("use_imu", true);
     invert_gyro_ = declare_parameter("invert_imu_gyro", false);
     lidar_timeout_ms_ = declare_parameter("lidar_timeout_ms", 9999);
@@ -49,6 +47,7 @@ public:
     leaf_ = declare_parameter("downsample_resolution", 1.0);
     status_corr_dist_ = declare_parameter("status_max_correspondence_dist", 0.5);
     status_valid_dist_ = declare_parameter("status_max_valid_point_dist", 25.0);
+    tf_future_offset_sec_ = declare_parameter("tf_future_offset_sec", 0.2);
 
     ndt_.setResolution(declare_parameter("ndt_resolution", 2.0));
     ndt_.setTransformationEpsilon(declare_parameter("transformation_epsilon", 0.01));
@@ -79,20 +78,26 @@ public:
     status_pub_ = create_publisher<diagnostic_msgs::msg::DiagnosticArray>("/hdl_status", 10);
     localization_group_ = create_callback_group(rclcpp::CallbackGroupType::MutuallyExclusive);
     imu_group_ = create_callback_group(rclcpp::CallbackGroupType::MutuallyExclusive);
+    wheel_odom_group_ = create_callback_group(rclcpp::CallbackGroupType::MutuallyExclusive);
     rclcpp::SubscriptionOptions localization_options;
     localization_options.callback_group = localization_group_;
     rclcpp::SubscriptionOptions imu_options;
     imu_options.callback_group = imu_group_;
+    rclcpp::SubscriptionOptions wheel_odom_options;
+    wheel_odom_options.callback_group = wheel_odom_group_;
     initialpose_sub_ = create_subscription<geometry_msgs::msg::PoseWithCovarianceStamped>(
       "/initialpose", 10, std::bind(&HdlLocalization::initial_pose, this, std::placeholders::_1),
       localization_options);
     imu_sub_ = create_subscription<sensor_msgs::msg::Imu>(imu_topic_, rclcpp::SensorDataQoS(),
       std::bind(&HdlLocalization::imu, this, std::placeholders::_1), imu_options);
+    wheel_odom_sub_ = create_subscription<nav_msgs::msg::Odometry>(wheel_odom_topic_, 20,
+      std::bind(&HdlLocalization::wheel_odom, this, std::placeholders::_1), wheel_odom_options);
 
     const auto map_path = declare_parameter("globalmap_pcd", std::string(""));
     load_map(map_path);
     points_sub_ = create_subscription<sensor_msgs::msg::PointCloud2>(points_topic_, rclcpp::SensorDataQoS(),
       std::bind(&HdlLocalization::points, this, std::placeholders::_1), localization_options);
+    tf_timer_ = create_wall_timer(50ms, std::bind(&HdlLocalization::broadcast_pose_tf, this));
   }
 
 private:
@@ -136,6 +141,18 @@ private:
     latest_gyro_=msg->angular_velocity.z; last_imu_stamp_=stamp;
   }
 
+  void wheel_odom(const nav_msgs::msg::Odometry::SharedPtr msg) {
+    const auto &p = msg->pose.pose.position;
+    const auto &q = msg->pose.pose.orientation;
+    Eigen::Matrix4f odom_to_base = Eigen::Matrix4f::Identity();
+    odom_to_base.block<3,3>(0,0) =
+      Eigen::Quaternionf(q.w, q.x, q.y, q.z).normalized().toRotationMatrix();
+    odom_to_base.block<3,1>(0,3) = Eigen::Vector3f(p.x, p.y, p.z);
+    std::lock_guard<std::mutex> lock(mutex_);
+    latest_odom_to_base_ = odom_to_base;
+    wheel_odom_valid_ = true;
+  }
+
   void points(const sensor_msgs::msg::PointCloud2::SharedPtr msg) {
     const auto callback_begin = std::chrono::steady_clock::now();
     if (!map_ready_ || !initialized_) return;
@@ -150,19 +167,10 @@ private:
     Eigen::Matrix4f guess;
     Eigen::Matrix4f odom_to_base = Eigen::Matrix4f::Identity();
     bool have_odom_to_base = false;
-    try {
-      const auto odom_tf = tf_buffer_.lookupTransform(
-        odom_frame_, base_frame_, stamp, rclcpp::Duration::from_seconds(0.1));
-      odom_to_base = tf2::transformToEigen(odom_tf).matrix().cast<float>();
-      have_odom_to_base = true;
-    } catch (const tf2::TransformException &ex) {
-      RCLCPP_WARN_THROTTLE(
-        get_logger(), *get_clock(), 2000,
-        "Cannot look up %s -> %s at scan time; using the previous NDT pose as the initial guess: %s",
-        odom_frame_.c_str(), base_frame_.c_str(), ex.what());
-    }
     {
       std::lock_guard<std::mutex> lock(mutex_);
+      have_odom_to_base = wheel_odom_valid_;
+      if (have_odom_to_base) odom_to_base = latest_odom_to_base_;
       guess = have_odom_to_base && map_to_odom_valid_
         ? map_to_odom_ * odom_to_base : pose_;
       if (!have_odom_to_base && use_imu_ && std::abs(accumulated_yaw_)<0.8)
@@ -174,7 +182,6 @@ private:
     const auto ndt_end = std::chrono::steady_clock::now();
     if (!ndt_.hasConverged()) RCLCPP_WARN_THROTTLE(get_logger(),*get_clock(),2000,"NDT did not converge");
     Eigen::Matrix4f map_to_base = ndt_.getFinalTransformation();
-    Eigen::Matrix4f map_to_odom = Eigen::Matrix4f::Identity();
     {
       std::lock_guard<std::mutex> lock(mutex_);
       pose_ = map_to_base;
@@ -182,11 +189,10 @@ private:
         map_to_odom_ = map_to_base * odom_to_base.inverse();
         map_to_odom_valid_ = true;
       }
-      map_to_odom = map_to_odom_;
     }
     sensor_msgs::msg::PointCloud2 aligned_msg; pcl::toROSMsg(*aligned,aligned_msg);
     aligned_msg.header.stamp=msg->header.stamp; aligned_msg.header.frame_id=map_frame_; aligned_pub_->publish(aligned_msg);
-    publish_pose(stamp, map_to_base, map_to_odom, have_odom_to_base);
+    publish_pose(stamp, map_to_base);
 
     double status_ms = 0.0;
     if (status_pub_->get_subscription_count() > 0) {
@@ -213,15 +219,7 @@ private:
     }
   }
 
-  void publish_pose(const rclcpp::Time &stamp, const Eigen::Matrix4f &map_to_base,
-                    const Eigen::Matrix4f &map_to_odom, bool publish_tf) {
-    if (publish_tf) {
-      const Eigen::Isometry3d map_to_odom_isometry(map_to_odom.cast<double>());
-      auto tf=tf2::eigenToTransform(map_to_odom_isometry);
-      tf.header.stamp=stamp; tf.header.frame_id=map_frame_; tf.child_frame_id=odom_frame_;
-      tf.transform.translation.z=0.0; tf_broadcaster_.sendTransform(tf);
-    }
-
+  void publish_pose(const rclcpp::Time &stamp, const Eigen::Matrix4f &map_to_base) {
     double latest_gyro;
     {
       std::lock_guard<std::mutex> lock(mutex_);
@@ -232,6 +230,22 @@ private:
     odom.pose.pose.position.x=map_to_base(0,3); odom.pose.pose.position.y=map_to_base(1,3); odom.pose.pose.position.z=map_to_base(2,3);
     odom.pose.pose.orientation.x=q.x(); odom.pose.pose.orientation.y=q.y(); odom.pose.pose.orientation.z=q.z(); odom.pose.pose.orientation.w=q.w();
     odom.twist.twist.angular.z=latest_gyro; odom_pub_->publish(odom);
+  }
+
+  void broadcast_pose_tf() {
+    Eigen::Matrix4f map_to_base;
+    {
+      std::lock_guard<std::mutex> lock(mutex_);
+      if (!map_ready_ || !initialized_) return;
+      map_to_base = map_to_odom_valid_ && wheel_odom_valid_
+        ? map_to_odom_ * latest_odom_to_base_ : pose_;
+    }
+    const Eigen::Isometry3d map_to_base_isometry(map_to_base.cast<double>());
+    auto tf = tf2::eigenToTransform(map_to_base_isometry);
+    tf.header.stamp = now() + rclcpp::Duration::from_seconds(tf_future_offset_sec_);
+    tf.header.frame_id = map_frame_;
+    tf.child_frame_id = base_frame_;
+    tf_broadcaster_.sendTransform(tf);
   }
 
   void publish_status(const rclcpp::Time &stamp, const Cloud::Ptr &aligned) {
@@ -250,20 +264,24 @@ private:
     out.status.push_back(st); status_pub_->publish(out);
   }
 
-  std::string points_topic_,imu_topic_,map_frame_,odom_frame_,base_frame_,lidar_frame_,odom_topic_;
+  std::string points_topic_,imu_topic_,wheel_odom_topic_,map_frame_,odom_frame_,base_frame_,lidar_frame_,odom_topic_;
   bool use_imu_,invert_gyro_,initialized_{false},map_ready_{false};
-  int lidar_timeout_ms_,imu_timeout_ms_; double leaf_,status_corr_dist_,status_valid_dist_;
+  int lidar_timeout_ms_,imu_timeout_ms_;
+  double leaf_,status_corr_dist_,status_valid_dist_,tf_future_offset_sec_;
   double accumulated_yaw_{0},latest_gyro_{0}; rclcpp::Time last_imu_stamp_{0,0,RCL_ROS_TIME};
   Eigen::Affine3f lidar_to_base_; Eigen::Matrix4f pose_;
   Eigen::Matrix4f map_to_odom_{Eigen::Matrix4f::Identity()};
-  bool map_to_odom_valid_{false}; std::mutex mutex_;
+  Eigen::Matrix4f latest_odom_to_base_{Eigen::Matrix4f::Identity()};
+  bool map_to_odom_valid_{false},wheel_odom_valid_{false}; std::mutex mutex_;
   pclomp::NormalDistributionsTransform<PointT,PointT> ndt_; Cloud::Ptr map_;
   pcl::KdTreeFLANN<PointT>::Ptr status_tree_;
-  tf2_ros::Buffer tf_buffer_; tf2_ros::TransformListener tf_listener_; tf2_ros::TransformBroadcaster tf_broadcaster_;
+  tf2_ros::TransformBroadcaster tf_broadcaster_;
+  rclcpp::TimerBase::SharedPtr tf_timer_;
   rclcpp::Subscription<sensor_msgs::msg::PointCloud2>::SharedPtr points_sub_;
   rclcpp::Subscription<sensor_msgs::msg::Imu>::SharedPtr imu_sub_;
+  rclcpp::Subscription<nav_msgs::msg::Odometry>::SharedPtr wheel_odom_sub_;
   rclcpp::Subscription<geometry_msgs::msg::PoseWithCovarianceStamped>::SharedPtr initialpose_sub_;
-  rclcpp::CallbackGroup::SharedPtr localization_group_, imu_group_;
+  rclcpp::CallbackGroup::SharedPtr localization_group_, imu_group_, wheel_odom_group_;
   rclcpp::Publisher<sensor_msgs::msg::PointCloud2>::SharedPtr map_pub_,aligned_pub_;
   rclcpp::Publisher<nav_msgs::msg::Odometry>::SharedPtr odom_pub_;
   rclcpp::Publisher<diagnostic_msgs::msg::DiagnosticArray>::SharedPtr status_pub_;

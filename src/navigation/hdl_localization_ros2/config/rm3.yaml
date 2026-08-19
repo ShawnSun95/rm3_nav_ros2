@@ -8,6 +8,7 @@ hdl_localization:
     base_frame: base_link
     lidar_frame: velodyne
     odom_topic: /ndt/odom
+    wheel_odom_topic: /wheel/odom
     use_imu: true
     invert_imu_gyro: false
     lidar_timeout_ms: 9999
@@ -24,3 +25,6 @@ hdl_localization:
     lidar_to_base_rpy: [0.0, 0.0, 0.0]
     status_max_correspondence_dist: 0.5
     status_max_valid_point_dist: 25.0
+    # Future-date map->base_link so Nav2's current-time pose queries remain
+    # covered between the localization node's periodic TF broadcasts.
+    tf_future_offset_sec: 0.2
