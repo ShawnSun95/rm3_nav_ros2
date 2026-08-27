@@ -42,7 +42,7 @@ def generate_launch_description():
     static_imu = Node(
         package='tf2_ros', executable='static_transform_publisher',
         name='base_to_imu',
-        arguments=['--x', '0.24', '--y', '0', '--z', '0.33',
+        arguments=['--x', '0.24', '--y', '0', '--z', '0.13',
                    '--roll', '0', '--pitch', '0', '--yaw', '0',
                    '--frame-id', LaunchConfiguration('base_frame'),
                    '--child-frame-id', 'imu_link'])
