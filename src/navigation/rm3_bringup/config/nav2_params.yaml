@@ -47,8 +47,8 @@ controller_server:
       primary_controller: "nav2_mppi_controller::MPPIController"
       angular_dist_threshold: 0.30
       forward_sampling_distance: 0.75
-      rotate_to_heading_angular_vel: 0.70
-      max_angular_accel: 0.5
+      rotate_to_heading_angular_vel: 0.90
+      max_angular_accel: 0.7
       simulate_ahead_time: 1.0
       rotate_to_goal_heading: false
 
@@ -62,13 +62,13 @@ controller_server:
       vx_std: 0.15
       vy_std: 0.0
       wz_std: 0.25
-      vx_max: 0.35
+      vx_max: 0.50
       vx_min: 0.0
       vy_max: 0.0
-      wz_max: 0.55
-      ax_max: 0.5
-      ax_min: -0.5
-      az_max: 0.5
+      wz_max: 0.75
+      ax_max: 0.7
+      ax_min: -0.7
+      az_max: 0.7
       transform_tolerance: 0.3
       temperature: 0.3
       gamma: 0.015
@@ -325,9 +325,9 @@ velocity_smoother:
     feedback: OPEN_LOOP
     # Allow the rotation shim's 0.70 rad/s pivot command through unchanged.
     # MPPI normal driving remains independently limited by wz_max: 0.55.
-    max_velocity: [0.35, 0.0, 0.70]
-    min_velocity: [0.0, 0.0, -0.70]
-    max_accel: [0.3, 0.0, 0.5]
-    max_decel: [-0.3, 0.0, -0.5]
+    max_velocity: [0.50, 0.0, 0.90]
+    min_velocity: [0.0, 0.0, -0.90]
+    max_accel: [0.7, 0.0, 0.7]
+    max_decel: [-0.7, 0.0, -0.7]
     odom_topic: /wheel/odom
     velocity_timeout: 1.0
