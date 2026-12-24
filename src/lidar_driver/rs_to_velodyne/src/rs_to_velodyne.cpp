@@ -1,4 +1,5 @@
 #include <cmath>
+#include <cstring>
 #include <cstdint>
 #include <memory>
 #include <string>
@@ -8,6 +9,7 @@
 #include <pcl_conversions/pcl_conversions.h>
 #include <rclcpp/rclcpp.hpp>
 #include <sensor_msgs/msg/point_cloud2.hpp>
+#include <sensor_msgs/point_cloud2_iterator.hpp>
 
 struct EIGEN_ALIGN16 RsPointXYZIRT {
   PCL_ADD_POINT4D;
@@ -44,6 +46,19 @@ public:
     output_frame_ = frame;
 
     pub_ = create_publisher<sensor_msgs::msg::PointCloud2>(output, rclcpp::SensorDataQoS());
+    const auto front_topic = declare_parameter<std::string>("front_topic", "");
+    front_min_x_ = static_cast<float>(declare_parameter<double>("front_min_x", 0.0));
+    if (!front_topic.empty()) {
+      front_pub_ = create_publisher<sensor_msgs::msg::PointCloud2>(
+        front_topic, rclcpp::SensorDataQoS());
+      sensor_msgs::PointCloud2Modifier fields(front_);
+      fields.setPointCloud2Fields(3, "x", 1, sensor_msgs::msg::PointField::FLOAT32,
+                                    "y", 1, sensor_msgs::msg::PointField::FLOAT32,
+                                    "z", 1, sensor_msgs::msg::PointField::FLOAT32);
+      front_.height = 1;
+      front_.is_dense = true;
+      front_.header.frame_id = output_frame_;
+    }
     sub_ = create_subscription<sensor_msgs::msg::PointCloud2>(
       input, rclcpp::SensorDataQoS(),
       std::bind(&RsToVelodyne::convert, this, std::placeholders::_1));
@@ -56,6 +71,11 @@ private:
     pcl::fromROSMsg(*msg, input);
     if (input.empty()) return;
 
+    const bool send_front = front_pub_ && front_pub_->get_subscription_count() > 0;
+    if (send_front) {
+      front_.data.clear();
+      front_.data.reserve(input.size() * front_.point_step);
+    }
     pcl::PointCloud<VelodynePointXYZIRT> output;
     output.reserve(input.size());
     const double first_timestamp = input.front().timestamp;
@@ -69,6 +89,18 @@ private:
       converted.ring = point.ring;
       converted.time = static_cast<float>(point.timestamp - first_timestamp);
       output.push_back(converted);
+      if (send_front && point.x >= front_min_x_) {
+        // PCL_ADD_POINT4D stores xyz in the first three contiguous floats.
+        const auto offset = front_.data.size();
+        front_.data.resize(offset + front_.point_step);
+        std::memcpy(front_.data.data() + offset, point.data, 3 * sizeof(float));
+      }
+    }
+    if (send_front) {
+      front_.header.stamp = msg->header.stamp;
+      front_.row_step = front_.data.size();
+      front_.width = front_.row_step / front_.point_step;
+      front_pub_->publish(front_);
     }
     output.is_dense = true;
     output.height = 1;
@@ -81,6 +113,9 @@ private:
     pub_->publish(result);
   }
 
+  float front_min_x_;
+  sensor_msgs::msg::PointCloud2 front_;
+  rclcpp::Publisher<sensor_msgs::msg::PointCloud2>::SharedPtr front_pub_;
   std::string output_frame_;
   rclcpp::Subscription<sensor_msgs::msg::PointCloud2>::SharedPtr sub_;
   rclcpp::Publisher<sensor_msgs::msg::PointCloud2>::SharedPtr pub_;

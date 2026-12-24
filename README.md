@@ -93,6 +93,19 @@ cd ~/rm3_nav_ros2
 ./scripts/start_navigation.sh
 ```
 
+雷达转换节点 `rs_to_velodyne` 在已有转换循环内按需发布前方 XYZ 点云
+`/navigation/front_points`。当前雷达与车体同向且前移 0.24 m，因此雷达坐标
+`x >= -0.24` 对应车体前方 180°。调整安装位置时需同步检查
+`sensors.launch.py` 的 `front_min_x` 和导航静态 TF。局部代价地图、全局实时障碍层和碰撞监控使用该话题；
+NDT 定位继续使用完整点云。局部 STVL 的 `voxel_decay: 0.0` 使历史点在下次
+地图更新时过期，避免原先前方的点在转向后仍保留两秒。后方实时点云不再
+提供停车、减速或避障保护，包括倒车和原地旋转时。静态地图及全局障碍层
+已有的记录仍可影响全局路径；此设置不删除静态地图障碍。
+
+修改后编译 `colcon build --packages-select rs_to_velodyne rm3_bringup --symlink-install`，
+再重启雷达和导航。
+
+
 这个脚本会用 gnome-terminal 分标签页启动：
 
 - `start_base.sh`：底盘驱动，订阅 `/cmd_vel`，发布 `/wheel/odom`

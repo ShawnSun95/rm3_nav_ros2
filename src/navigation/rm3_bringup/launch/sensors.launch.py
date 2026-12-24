@@ -43,6 +43,9 @@ def generate_launch_description():
             'input_topic': '/rslidar_points',
             'output_topic': '/velodyne_points',
             'output_frame': 'velodyne',
+            'front_topic': '/navigation/front_points',
+            # Aligned axes, lidar mounted 0.24 m ahead of base_link.
+            'front_min_x': -0.24,
         }],
         condition=IfCondition(LaunchConfiguration('start_lidar')))
 

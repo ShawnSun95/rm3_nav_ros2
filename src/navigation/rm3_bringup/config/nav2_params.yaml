@@ -151,7 +151,7 @@ global_costmap:
         enabled: true
         observation_sources: points
         points:
-          topic: /velodyne_points
+          topic: /navigation/front_points
           data_type: PointCloud2
           marking: true
           clearing: true
@@ -162,7 +162,7 @@ global_costmap:
           raytrace_min_range: 0.0
           raytrace_max_range: 10.0
           expected_update_rate: 0.2
-          observation_persistence: 0.3
+          observation_persistence: 0.0
       inflation_layer:
         plugin: "nav2_costmap_2d::InflationLayer"
         inflation_radius: 0.75
@@ -185,7 +185,8 @@ local_costmap:
       stvl_obstacle_layer:
         plugin: "spatio_temporal_voxel_layer/SpatioTemporalVoxelLayer"
         enabled: true
-        voxel_decay: 2.0
+        # Use current front observations; do not retain points after they move behind.
+        voxel_decay: 0.0
         decay_model: 0
         voxel_size: 0.05
         track_unknown_space: false
@@ -198,7 +199,7 @@ local_costmap:
         mapping_mode: false
         observation_sources: points_mark points_clear
         points_mark:
-          topic: /velodyne_points
+          topic: /navigation/front_points
           data_type: PointCloud2
           marking: true
           clearing: false
@@ -212,7 +213,7 @@ local_costmap:
           voxel_min_points: 0
           clear_after_reading: true
         points_clear:
-          topic: /velodyne_points
+          topic: /navigation/front_points
           data_type: PointCloud2
           marking: false
           clearing: true
@@ -269,7 +270,7 @@ collision_monitor:
     observation_sources: [pointcloud]
     pointcloud:
       type: pointcloud
-      topic: /velodyne_points
+      topic: /navigation/front_points
       min_height: 0.1
       max_height: 1.5
       enabled: true
