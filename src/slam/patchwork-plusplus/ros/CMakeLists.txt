@@ -22,11 +22,15 @@ else()
 endif()
 
 find_package(ament_cmake REQUIRED)
+find_package(Eigen3 REQUIRED)
 find_package(nav_msgs REQUIRED)
+find_package(PCL REQUIRED COMPONENTS common io)
+find_package(pcl_conversions REQUIRED)
 find_package(rcutils REQUIRED)
 find_package(rclcpp REQUIRED)
 find_package(rclcpp_components REQUIRED)
 find_package(sensor_msgs REQUIRED)
+find_package(std_srvs REQUIRED)
 find_package(tf2_ros REQUIRED)
 
 # ROS 2 node. gseg: Abbrev. of `g`round `seg`mentation
@@ -48,7 +52,20 @@ ament_target_dependencies(
 
 rclcpp_components_register_node(gseg_component PLUGIN "patchworkpp_ros::GroundSegmentationServer" EXECUTABLE patchworkpp_node)
 
+add_executable(nonground_map_saver src/NongroundMapSaver.cpp)
+target_compile_features(nonground_map_saver PRIVATE cxx_std_17)
+target_include_directories(nonground_map_saver PRIVATE ${PCL_INCLUDE_DIRS})
+target_link_libraries(nonground_map_saver ${PCL_LIBRARIES} Eigen3::Eigen)
+ament_target_dependencies(
+  nonground_map_saver
+  nav_msgs
+  pcl_conversions
+  rclcpp
+  sensor_msgs
+  std_srvs)
+
 install(TARGETS gseg_component LIBRARY DESTINATION lib RUNTIME DESTINATION lib/${PROJECT_NAME})
-install(DIRECTORY launch rviz DESTINATION share/${PROJECT_NAME}/)
+install(TARGETS nonground_map_saver DESTINATION lib/${PROJECT_NAME})
+install(DIRECTORY config launch rviz DESTINATION share/${PROJECT_NAME}/)
 
 ament_package()

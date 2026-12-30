@@ -1,0 +1,48 @@
+/**:
+  ros__parameters:
+    feature_extract_enable: false
+    point_filter_num: 3
+    max_iteration: 3
+    filter_size_surf: 0.2
+    filter_size_map: 0.2
+    cube_side_length: 3000.0
+    runtime_pos_log_enable: true
+    map_file_path: "./test.pcd"
+    common:
+      lid_topic: "/velodyne_points"
+      imu_topic: "/imu/data"
+      time_sync_en: false
+      time_offset_lidar_to_imu: 0.0
+    preprocess:
+      # /velodyne_points is produced by rs_to_velodyne from the RoboSense
+      # XYZIRT stream, matching the point layout used by the ROS 1 project.
+      lidar_type: 2
+      scan_line: 16
+      scan_rate: 10
+      blind: 1.0
+      timestamp_unit: 0
+    mapping:
+      # acc_cov: 0.1
+      # gyr_cov: 0.1
+      # b_acc_cov: 0.0001
+      # b_gyr_cov: 0.0001
+      acc_cov: 1e-3
+      gyr_cov: 1e-4
+      b_acc_cov: 1e-5
+      b_gyr_cov: 1e-7
+      fov_degree: 90.0
+      det_range: 450.0
+      extrinsic_est_en: false
+      extrinsic_T: [0.0, 0.0, 0.33]
+      extrinsic_R: [1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0]
+    publish:
+      path_en: false
+      # The current FAST-LIO map_save service writes the accumulated map
+      # publication buffer, so map publication must remain enabled.
+      map_en: true
+      scan_publish_en: true
+      dense_publish_en: false
+      scan_bodyframe_pub_en: false
+    pcd_save:
+      pcd_save_en: true
+      interval: -1

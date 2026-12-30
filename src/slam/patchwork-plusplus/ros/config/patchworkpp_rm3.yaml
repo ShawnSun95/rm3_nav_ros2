@@ -1,0 +1,20 @@
+patchworkpp_node:
+  ros__parameters:
+    # Input is FAST-LIO's undistorted cloud in the IMU/body frame.
+    # sensor_height is injected by rm3_mapping.launch.py as:
+    # base_link ground clearance + base_link -> body Z offset.
+    base_frame: body
+    algorithm: patchworkpp
+
+    num_iter: 3
+    num_lpr: 20
+    num_min_pts: 10
+    th_seeds: 0.125
+    th_dist: 0.125
+    th_seeds_v: 0.25
+    th_dist_v: 0.10
+
+    min_range: 0.8
+    max_range: 80.0
+    uprightness_thr: 0.707
+    verbose: false
