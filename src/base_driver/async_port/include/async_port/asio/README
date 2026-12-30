@@ -1,0 +1,4 @@
+asio version 1.18.0
+Released Saturday, 15 August 2020.
+
+See https://github.com/westonrobot/async_port/blob/2e233ec1bf95f27417cb0dc558b48fb44ee9a042/include/async_port/asio/doc/index.html for API documentation and a tutorial.
